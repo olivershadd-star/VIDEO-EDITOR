@@ -1,0 +1,24 @@
+PICTURE FORGE - INSTALLATION (Windows 10 ou 11, 64 bits)
+
+1. Decompresse le zip en entier (clic droit > Extraire tout).
+2. Ouvre le dossier "Picture Forge" et double-clique sur "Picture Forge.exe".
+
+Rien d'autre a installer. Pas de compte, pas d'internet.
+
+Garde le dossier entier : le programme a besoin de ce qu'il y a a cote
+(IA = ce qui reconnait les images, Outils = ce qui lit et ecrit les videos).
+
+SI WINDOWS AFFICHE "Windows a protege votre ordinateur"
+C'est normal pour un programme gratuit qui n'a pas de signature payante.
+Clique sur "Informations complementaires", puis "Executer quand meme".
+
+OU SONT RANGEES TES AFFAIRES
+Documents > ANKS Labs > Picture Forge
+  Banque  : images allegees et classement (compte environ 1,5 Go par heure de video)
+  Projets : tes montages
+  Styles  : tes styles
+Les clips finis vont dans Videos > Picture Forge, sauf si tu choisis un autre endroit.
+Tes videos d'origine restent ou elles sont et ne sont jamais modifiees.
+
+NOUVELLE VERSION
+Decompresse-la a cote et lance-la : elle retrouve ta banque, tes projets et tes styles.

@@ -1,0 +1,143 @@
+name: Picture Forge Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: picture-forge-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+env:
+  JUCE_COMMIT: 51a8a6d7aeae7326956d747737ccf1575e61e209 # JUCE 8.0.6
+  ORT_VERSION: 1.20.1
+
+jobs:
+  ia:
+    name: Fabriquer l'IA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: modele
+          key: ia-${{ hashFiles('tools/fabriquer_ia.py') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Convertir les modeles libres
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.2" transformers==4.46.3 sentence-transformers==3.3.1 onnx==1.17.0 onnxruntime==1.20.1 scikit-image==0.24.0 pooch pillow
+          python tools/fabriquer_ia.py modele/IA
+          ls -la modele/IA modele/verification
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modele
+          path: modele
+          retention-days: 3
+
+  windows:
+    name: Compiler et essayer
+    needs: ia
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: modele
+          path: modele
+      - name: Numero de version
+        id: v
+        run: |
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(PictureForge VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $publish = -not (git tag --list "v$v")
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v, publication : $publish"
+      - name: Recuperer JUCE, ONNX Runtime et FFmpeg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force .deps | Out-Null
+          Invoke-WebRequest "https://github.com/juce-framework/JUCE/archive/$env:JUCE_COMMIT.zip" -OutFile .deps/juce.zip
+          Expand-Archive .deps/juce.zip .deps -Force
+          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/onnxruntime-win-x64-$env:ORT_VERSION.zip" -OutFile .deps/ort.zip
+          Expand-Archive .deps/ort.zip .deps -Force
+          gh release download -R GyanD/codexffmpeg --pattern '*essentials_build.zip' --dir .deps
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg introuvable' }
+          $z = Get-ChildItem .deps -Filter 'ffmpeg-*essentials_build.zip' | Select-Object -First 1
+          Expand-Archive $z.FullName .deps/ffmpeg -Force
+          Write-Host $z.Name
+      - name: Compiler
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DPF_JUCE_PATH=$pwd/.deps/JUCE-$env:JUCE_COMMIT" "-DPF_ORT_PATH=$pwd/.deps/onnxruntime-win-x64-$env:ORT_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration en echec' }
+          cmake --build build --config Release --parallel 4 --target pf_tests PictureForge
+          if ($LASTEXITCODE -ne 0) { throw 'Compilation en echec' }
+      - name: Assembler le dossier du programme
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = "Livraison/Picture Forge ${{ steps.v.outputs.version }}"
+          New-Item -ItemType Directory -Force $d, "$d/Outils", "$d/IA", "$d/Licences" | Out-Null
+          Copy-Item "build/PictureForge_artefacts/Release/Picture Forge.exe" $d
+          Copy-Item ".deps/onnxruntime-win-x64-$env:ORT_VERSION/lib/onnxruntime.dll" $d
+          # composants Visual C++ demandes par ONNX Runtime : fournis a cote, rien a installer
+          $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          foreach ($n in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll') { Copy-Item (Join-Path $crt.FullName $n) $d }
+          Copy-Item (Get-ChildItem .deps/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName "$d/Outils"
+          Copy-Item modele/IA/* "$d/IA"
+          Copy-Item INSTALLATION.txt, docs/MODE_EMPLOI.txt $d
+          Copy-Item LICENSE "$d/Licences/Picture Forge - AGPL-3.0.txt"
+          Copy-Item LICENCES_TIERS.md "$d/Licences"
+          Get-ChildItem .deps/ffmpeg -Recurse -Filter LICENSE* | Select-Object -First 1 | Copy-Item -Destination "$d/Licences/FFmpeg - GPL-3.0.txt"
+          Copy-Item ".deps/onnxruntime-win-x64-$env:ORT_VERSION/LICENSE" "$d/Licences/ONNX Runtime - MIT.txt"
+          Get-ChildItem $d -Recurse -File | ForEach-Object { '{0,8:N1} Mo  {1}' -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path $d).Path.Length + 1) }
+      - name: Essais automatiques, dans le dossier livre
+        run: |
+          $d = Resolve-Path "Livraison/Picture Forge ${{ steps.v.outputs.version }}"
+          $t = "$env:RUNNER_TEMP/essai"
+          Copy-Item $d $t -Recurse
+          Copy-Item build/pf_tests_artefacts/Release/pf_tests.exe $t
+          Copy-Item modele/verification $t -Recurse
+          Set-Location $t
+          & ./pf_tests.exe essais --ia
+          if ($LASTEXITCODE -ne 0) { throw "Essais en echec ($LASTEXITCODE)" }
+      - name: Le programme s'ouvre-t-il ?
+        run: |
+          $d = Resolve-Path "Livraison/Picture Forge ${{ steps.v.outputs.version }}"
+          $p = Start-Process "$d/Picture Forge.exe" -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { throw "Le programme s'est ferme tout seul (code $($p.ExitCode))" }
+          Write-Host "Ouvert, memoire : $([int]($p.WorkingSet64 / 1MB)) Mo, fenetre : $((Get-Process -Id $p.Id).MainWindowTitle)"
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: photos-ecran
+          path: ${{ runner.temp }}/essai/essais/*.png
+          if-no-files-found: ignore
+      - name: Faire le zip
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory("$pwd/Livraison", "$pwd/Picture-Forge-${{ steps.v.outputs.version }}-Windows.zip")
+          Get-Item *.zip | ForEach-Object { '{0} : {1:N0} Mo' -f $_.Name, ($_.Length / 1MB) }
+      - name: Publier dans Releases
+        if: steps.v.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          gh release create "v$v" "Picture-Forge-$v-Windows.zip" --target $env:GITHUB_SHA --title "Picture Forge $v" --notes-file docs/NOUVEAUTES.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publication en echec' }
