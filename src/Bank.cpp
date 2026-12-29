@@ -372,14 +372,14 @@ void Bank::sortIntoFamilies (bool everything)
         for (auto* s : all) m += dot (s->meaning, l.e);
         l.bias = trust * (float) (m / juce::jmax ((size_t) 1, all.size()));
     }
-    auto best = [&] (const Shot& s, bool keptOnly, float* sure)
+    auto best = [&] (const Shot& s, bool keptOnly, float* sure, bool allowReject = true)
     {
         int b = -1;
         float top = -9, sum = 0;
         std::vector<float> v (labels.size(), -9.0f);
         for (size_t i = 0; i < labels.size(); ++i)
         {
-            if (keptOnly && ! labels[i].kept) continue;
+            if ((keptOnly && ! labels[i].kept) || (! allowReject && labels[i].reject)) continue;
             v[i] = dot (s.meaning, labels[i].e) - labels[i].bias;
             if (v[i] > top) { top = v[i]; b = (int) i; }
         }
@@ -409,10 +409,10 @@ void Bank::sortIntoFamilies (bool everything)
             if (sure > 0.45f) { s->status = Status::rejected; s->reason = l.name; continue; }
             s->status = Status::verify;
             s->reason = tr ("peut-être un écran de texte");
-            l.kept = false;
-            const int c = best (*s, true, &sure);
-            l.kept = true;
-            if (c < 0 || labels[(size_t) c].reject) continue;
+            int c = best (*s, true, nullptr, false);            // sa famille, s'il est garde quand meme
+            if (c < 0) c = best (*s, false, nullptr, false);
+            if (c < 0) continue;
+            labels[(size_t) c].kept = true;
             if (labels[(size_t) c].family < 0) { Family f; f.id = nextFamily++; f.name = labels[(size_t) c].name; families.push_back (f); labels[(size_t) c].family = f.id; }
             s->family = labels[(size_t) c].family;
             continue;
