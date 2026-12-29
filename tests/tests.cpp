@@ -525,7 +525,7 @@ static void testTools (App& app, const juce::File& out)
     CHECK (c > 0, "");
     if (c < 0) return;
     const auto before = clips[(size_t) c];
-    clips[(size_t) c].transition = trCut; clips[(size_t) c].transitionFrames = 0;
+    clips[(size_t) c].transition = trCut; clips[(size_t) c].transitionFrames = 0; clips[(size_t) c].overlay = ovNone;
     const double t = toSeconds (clips[(size_t) c].f0 + 8) + .005;
     p.style.fx.clear(); for (auto& b : p.blocks) b.ownFx = false;
     Frame plain, f;
@@ -553,6 +553,16 @@ static void testTools (App& app, const juce::File& out)
     Shot look; studyColours (f, look);
     log ("  couleurs du modele : lumiere " + juce::String (look.mean[0], 2) + " pour 0.20, bleu " + juce::String (look.mean[1], 2) + " pour 0.10");
     CHECK (std::abs (look.mean[0] - .2f) < .09f, look.mean[0]);
+    {   // une image posee dessus prend la meme ambiance
+        const auto keep = clips[(size_t) c];
+        auto& q = clips[(size_t) c];
+        for (auto& s : app.bank.shots) if (s.id != q.shot && s.status == Status::ok && s.mean[0] > .3f) q.overlayShot = s.id;
+        q.overlay = ovBlend; q.overlayAmount = 1;
+        app.preview (t, f, false); studyColours (f, look);
+        log ("  image posee dessus : lumiere " + juce::String (look.mean[0], 2) + " pour 0.20, bleu " + juce::String (look.mean[1], 2));
+        CHECK (std::abs (look.mean[0] - .2f) < .09f, look.mean[0]);
+        clips[(size_t) c] = keep;
+    }
     p.modelPhoto.clear();
     // gestes : retoucher verrouille, copier-coller, deplacer une coupe, annuler
     clips[(size_t) c] = before;

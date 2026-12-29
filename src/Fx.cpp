@@ -251,7 +251,7 @@ bool Compositor::layer (const Project& p, const Clip& c, int index, bool overlay
         }
     }
     sampleInto (*src, g, w, h, lut, out);
-    if (overlay) return true;
+    if (overlay) { tone (out, p, Clip(), *s); return true; }      // l'image posee dessus suit aussi l'ambiance du clip, sans la retouche du plan
     tone (out, p, c, *s);
     if (c.touch.blur > 0.01f) out = softened (out, 0.004f + 0.05f * c.touch.blur * c.touch.blur);
     if (c.touch.sharp > 0.01f) applyEffect (out, fxCrisp, c.touch.sharp * 0.7f, 0.85f, 0, {});
