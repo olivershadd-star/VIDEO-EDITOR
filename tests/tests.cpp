@@ -428,11 +428,17 @@ static void testTools (App& app, const juce::File& out)
         CHECK (apart (f, A) < 6, transitionName (k) << " depart " << apart (f, A)); CHECK (apart (g, B) < 6, transitionName (k) << " arrivee " << apart (g, B));
         CHECK (apart (h, A) > 2 && apart (h, B) > 2, transitionName (k) << " milieu");
     }
+    Frame decor;
+    {
+        auto& w = decor; w.size (1100, 620); w.black(); Dice d (3);      // un decor fait de formes au hasard
+          for (int k = 0; k < 140; ++k) { const int x0 = d.i (1050), y0 = d.i (580), ww = 20 + d.i (220), hh = 20 + d.i (160), c0 = 20 + d.i (220), c1 = 20 + d.i (220), c2 = 20 + d.i (220); for (int y = y0; y < juce::jmin (620, y0 + hh); ++y) for (int x = x0; x < juce::jmin (1100, x0 + ww); ++x) { auto* o = w.row (y) + x * 3; o[0] = (juce::uint8) c0; o[1] = (juce::uint8) c1; o[2] = (juce::uint8) c2; } }
+    }
+    const auto scene = shrunk (decor, 480, 270);
     // deplacement mesure, puis stabilisation
     for (auto d : { juce::Point<int> (5, 0), juce::Point<int> (-7, 4), juce::Point<int> (0, -6) })
     {
         Frame u, v; u.size (400, 225); v.size (400, 225);
-        for (int y = 0; y < 225; ++y) for (int x = 0; x < 400; ++x) for (int c = 0; c < 3; ++c) { u.row (y)[x * 3 + c] = A.row (y + 20)[(x + 40) * 3 + c]; v.row (y)[x * 3 + c] = A.row (y + 20 - d.y)[(x + 40 - d.x) * 3 + c]; }
+        for (int y = 0; y < 225; ++y) for (int x = 0; x < 400; ++x) for (int c = 0; c < 3; ++c) { u.row (y)[x * 3 + c] = scene.row (y + 20)[(x + 40) * 3 + c]; v.row (y)[x * 3 + c] = scene.row (y + 20 - d.y)[(x + 40 - d.x) * 3 + c]; }
         const auto m = globalMove (u, v);
         log ("  deplacement " + d.toString() + " mesure " + juce::String (m.x * 400, 1) + ", " + juce::String (m.y * 400, 1));
         CHECK (std::abs (m.x * 400 - (float) d.x) < 1.6f && std::abs (m.y * 400 - (float) d.y) < 1.6f, m.x * 400 << " " << m.y * 400);
@@ -460,8 +466,7 @@ static void testTools (App& app, const juce::File& out)
     // une vraie video qui tremble : la stabilisation doit enlever l'essentiel du tremblement
     {
         const auto shaky = out.getChildFile ("tremble.mp4"), photo = out.getChildFile ("decor.png");
-        { Frame w; w.size (1100, 620); w.black(); Dice d (3);      // un decor fait de formes au hasard
-          for (int k = 0; k < 140; ++k) { const int x0 = d.i (1050), y0 = d.i (580), ww = 20 + d.i (220), hh = 20 + d.i (160), c0 = 20 + d.i (220), c1 = 20 + d.i (220), c2 = 20 + d.i (220); for (int y = y0; y < juce::jmin (620, y0 + hh); ++y) for (int x = x0; x < juce::jmin (1100, x0 + ww); ++x) { auto* o = w.row (y) + x * 3; o[0] = (juce::uint8) c0; o[1] = (juce::uint8) c1; o[2] = (juce::uint8) c2; } }
+        { const auto& w = decor;
           photo.deleteFile(); juce::FileOutputStream z (photo); juce::PNGImageFormat().writeImageToStream (w.toImage(), z); }
         int code = 1;
         Proc::runForText ({ ff(), "-y", "-nostdin", "-loglevel", "error", "-loop", "1", "-i", photo.getFullPathName(), "-t", "4", "-r", "25", "-vf", "crop=960:540:70+t*6+9*sin(n*2.1):40+7*sin(n*1.7+1)", "-c:v", "libx264", "-pix_fmt", "yuv420p", shaky.getFullPathName() }, true, &code);
