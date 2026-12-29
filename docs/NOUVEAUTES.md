@@ -1,10 +1,12 @@
 ## Télécharger
 
-Prends **Picture-Forge-0.2.0-Windows.zip** juste en dessous, décompresse-le en entier, puis double-clique sur **Picture Forge.exe**. Rien d'autre à installer. Ta banque, tes projets et tes styles sont repris, et tes montages déjà tirés ne changent pas.
+Prends **Picture-Forge-0.2.1-Windows.zip** juste en dessous, décompresse-le en entier, puis double-clique sur **Picture Forge.exe**. Rien d'autre à installer. Ta banque, tes projets et tes styles sont repris, et tes montages déjà tirés ne changent pas.
 
 Si Windows affiche « Windows a protégé votre ordinateur » : *Informations complémentaires*, puis *Exécuter quand même*.
 
-## Nouveau dans la 0.2.0 : les outils d'édition
+**0.2.1** : la stabilisation ne se trompe plus sur les images à motif répété (grille, briques, store), et mesure le mouvement plus finement.
+
+## Nouveau dans la 0.2 : les outils d'édition
 
 **Retoucher un plan** (écran Montage, bouton « Retoucher ce plan » ou touche E)
 

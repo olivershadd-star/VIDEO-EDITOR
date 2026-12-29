@@ -30,29 +30,18 @@ bool Pack::frame (int i, Frame& f)
 //============================================================================== mouvement d'ensemble
 namespace
 {
-constexpr int gw = 160, gh = 90;
 struct Profile { std::vector<float> across, down; };
 Profile profile (const Frame& f)
-{   // sommes des contours par colonne et par ligne : elles se decalent comme l'image
-    std::vector<float> g (gw * gh);
-    for (int y = 0; y < gh; ++y)
-        for (int x = 0; x < gw; ++x)
-        {
-            const int x0 = x * f.w / gw, x1 = juce::jmax (x0 + 1, (x + 1) * f.w / gw), y0 = y * f.h / gh, y1 = juce::jmax (y0 + 1, (y + 1) * f.h / gh);
-            int t = 0, n = 0;
-            for (int v = y0; v < y1; ++v) { const auto* q = f.row (v); for (int u = x0; u < x1; ++u, ++n) t += q[u * 3 + 1]; }
-            g[(size_t) (y * gw + x)] = (float) t / (float) n;
-        }
-    Profile p { std::vector<float> (gw, 0.0f), std::vector<float> (gh, 0.0f) };
-    for (int y = 1; y < gh - 1; ++y)
-        for (int x = 1; x < gw - 1; ++x)
-        {
-            const auto i = (size_t) (y * gw + x);
-            p.across[(size_t) x] += g[i + 1] - g[i - 1];
-            p.down[(size_t) y] += g[i + gw] - g[i - gw];
-        }
-    for (auto& v : p.across) v /= gh;
-    for (auto& v : p.down) v /= gw;
+{   // sommes des contours par colonne et par ligne : elles se decalent comme l'image. Une case par pixel, pour etre precis.
+    Profile p { std::vector<float> ((size_t) f.w, 0.0f), std::vector<float> ((size_t) f.h, 0.0f) };
+    for (int y = 1; y < f.h - 1; ++y)
+    {
+        const auto *u = f.row (y - 1) + 1, *q = f.row (y) + 1, *v = f.row (y + 1) + 1;
+        int down = 0;
+        for (int x = 1; x < f.w - 1; ++x) { p.across[(size_t) x] += (float) (q[x * 3 + 3] - q[x * 3 - 3]); down += v[x * 3] - u[x * 3]; }
+        p.down[(size_t) y] = (float) down / (float) f.w;
+    }
+    for (auto& v : p.across) v /= (float) f.h;
     return p;
 }
 float slide (const std::vector<float>& a, const std::vector<float>& b, int reach)
@@ -65,8 +54,20 @@ float slide (const std::vector<float>& a, const std::vector<float>& b, int reach
         for (int i = juce::jmax (2, 2 - d); i < juce::jmin (n - 2, n - 2 - d); ++i, ++c) s += std::abs (b[(size_t) (i + d)] - a[(size_t) i]);
         cost.push_back (s / (float) juce::jmax (1, c));
     }
-    const auto best = (int) (std::min_element (cost.begin(), cost.end()) - cost.begin());
-    const float still = cost[(size_t) reach];
+    int best = (int) (std::min_element (cost.begin(), cost.end()) - cost.begin());
+    const float still = cost[(size_t) reach], low = cost[(size_t) best];
+    // un motif qui se repete (grille, briques, store) donne plusieurs reponses presque aussi bonnes : la plus petite est la vraie
+    for (int d = 0; d <= reach; ++d)
+    {
+        int found = -1;
+        for (int i : { reach - d, reach + d })
+        {
+            const float c = cost[(size_t) i];
+            if (c > low + (still - low) * .3f || (i > 0 && cost[(size_t) i - 1] < c) || (i < 2 * reach && cost[(size_t) i + 1] < c)) continue;
+            if (found < 0 || c < cost[(size_t) found]) found = i;
+        }
+        if (found >= 0) { best = found; break; }
+    }
     if (cost[(size_t) best] > still * .82f) return 0;           // pas de deplacement clair
     float sub = 0;
     if (best > 0 && best < 2 * reach)
@@ -76,7 +77,7 @@ float slide (const std::vector<float>& a, const std::vector<float>& b, int reach
     }
     return (float) (best - reach) + sub;
 }
-juce::Point<float> between (const Profile& a, const Profile& b) { return { slide (a.across, b.across, 18) / gw, slide (a.down, b.down, 14) / gw }; }
+juce::Point<float> between (const Profile& a, const Profile& b) { const auto w = (float) a.across.size(); return { slide (a.across, b.across, (int) (w * .11f)) / w, slide (a.down, b.down, (int) (w * .08f)) / w }; }
 }
 juce::Point<float> globalMove (const Frame& a, const Frame& b) { return between (profile (a), profile (b)); }
 

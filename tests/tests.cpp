@@ -435,6 +435,82 @@ static void testTools (App& app, const juce::File& out)
         for (int y = 0; y < 225; ++y) for (int x = 0; x < 400; ++x) for (int c = 0; c < 3; ++c) { u.row (y)[x * 3 + c] = A.row (y + 20)[(x + 40) * 3 + c]; v.row (y)[x * 3 + c] = A.row (y + 20 - d.y)[(x + 40 - d.x) * 3 + c]; }
         const auto m = globalMove (u, v);
         log ("  deplacement " + d.toString() + " mesure " + juce::String (m.x * 400, 1) + ", " + juce::String (m.y * 400, 1));
+        CHECK (std::abs (m.x * 400 - (float) d.x) < 1.6f && std::abs (m.y * 400 - (float) d.y) < 1.6f, m.x * 400 << " " << m.y * 400);
+    }
+    // le meme sur un motif qui se repete tous les 16 points, comme une grille ou un mur de briques
+    for (int k = -6; k <= 6; k += 2)
+    {
+        Frame u, v; u.size (400, 225); v.size (400, 225);
+        auto wall = [] (int x, int y) { return (juce::uint8) (((y + 160) % 16 < 3 || (x + 320) % 32 < 3) ? 30 : 170); };
+        for (int y = 0; y < 225; ++y) for (int x = 0; x < 400; ++x) for (int c = 0; c < 3; ++c) { u.row (y)[x * 3 + c] = wall (x, y); v.row (y)[x * 3 + c] = wall (x - k, y - k); }
+        const auto m = globalMove (u, v);
+        CHECK (std::abs (m.x * 400 - (float) k) < 1.6f && std::abs (m.y * 400 - (float) k) < 1.6f, "motif " << k << " : " << m.x * 400 << " " << m.y * 400);
+    }
+    // la stabilisation ne sort jamais du cadre
+    {
+        for (auto& s : app.bank.shots)
+        {
+            if (s.photo || s.length < 40) continue;
+            const auto& fix = app.bank.steady (s);
+            CHECK ((int) fix.size() == s.length, (int) fix.size());
+            for (auto& q : fix) CHECK (std::abs (q.x) <= .0451f && std::abs (q.y) <= .0261f, "");
+            break;
+        }
+    }
+    // une vraie video qui tremble : la stabilisation doit enlever l'essentiel du tremblement
+    {
+        const auto shaky = out.getChildFile ("tremble.mp4"), photo = out.getChildFile ("decor.png");
+        { Frame w; w.size (1100, 620); w.black(); Dice d (3);      // un decor fait de formes au hasard
+          for (int k = 0; k < 140; ++k) { const int x0 = d.i (1050), y0 = d.i (580), ww = 20 + d.i (220), hh = 20 + d.i (160), c0 = 20 + d.i (220), c1 = 20 + d.i (220), c2 = 20 + d.i (220); for (int y = y0; y < juce::jmin (620, y0 + hh); ++y) for (int x = x0; x < juce::jmin (1100, x0 + ww); ++x) { auto* o = w.row (y) + x * 3; o[0] = (juce::uint8) c0; o[1] = (juce::uint8) c1; o[2] = (juce::uint8) c2; } }
+          photo.deleteFile(); juce::FileOutputStream z (photo); juce::PNGImageFormat().writeImageToStream (w.toImage(), z); }
+        int code = 1;
+        Proc::runForText ({ ff(), "-y", "-nostdin", "-loglevel", "error", "-loop", "1", "-i", photo.getFullPathName(), "-t", "4", "-r", "25", "-vf", "crop=960:540:70+t*6+9*sin(n*2.1):40+7*sin(n*1.7+1)", "-c:v", "libx264", "-pix_fmt", "yuv420p", shaky.getFullPathName() }, true, &code);
+        CHECK (code == 0, code);
+        auto got = Importer::read (shaky, app.bank.newVideoId(), app.bank.folder(), app.bank.ai, {});
+        const int id = got.video.id;
+        CHECK (! got.shots.empty(), got.error);
+        app.bank.add (std::move (got));
+        for (auto& s : app.bank.shots)
+            if (s.video == id && s.length > 60)
+            {
+                const auto& fix = app.bank.steady (s);
+                Frame u, v;
+                app.bank.frame (id, s.start, u);
+                float raw = 0, calm = 0;
+                juce::Point<float> was, wasCalm;
+                for (int i = 1; i < s.length - 1; ++i)
+                {
+                    app.bank.frame (id, s.start + i, v);
+                    const auto d = globalMove (u, v), c = d + fix[(size_t) i] - fix[(size_t) i - 1];
+                    if (i > 1) { raw += d.getDistanceFrom (was); calm += c.getDistanceFrom (wasCalm); }
+                    was = d; wasCalm = c;
+                    std::swap (u, v);
+                }
+                log ("  tremblement : " + juce::String (raw / (float) s.length * 960, 1) + " points avant, " + juce::String (calm / (float) s.length * 960, 1) + " apres ; mesure a l'import " + juce::String (s.shake * 960, 1));
+                CHECK (raw * 960 / (float) s.length > 5, raw); CHECK (calm < raw * .35f, calm / raw);
+                // et sur les images affichees : meme plan, sans puis avec
+                const auto keep = app.project;
+                float seen[2] {};
+                for (int on = 0; on < 2; ++on)
+                {
+                    app.project.style.fx.clear(); for (auto& b : app.project.blocks) b.ownFx = false;
+                    app.project.showText = false;
+                    Version one; Clip k; k.f0 = 50; k.f1 = 50 + s.length - 2; k.shot = s.id; k.touch.steady = on == 1;
+                    one.clips = { k }; app.project.versions = { one }; app.project.current = 0;
+                    Frame x, y; juce::Point<float> before;
+                    for (int i = 50; i < k.f1; ++i)
+                    {
+                        app.preview (toSeconds (i) + .005, y, false);
+                        if (i > 50) { const auto d = globalMove (x, y); if (i > 51) seen[on] += d.getDistanceFrom (before); before = d; }
+                        std::swap (x, y);
+                    }
+                }
+                app.project = keep;
+                log ("  a l'ecran : " + juce::String (seen[0] / (float) s.length * 960, 1) + " points sans, " + juce::String (seen[1] / (float) s.length * 960, 1) + " avec");
+                CHECK (seen[1] < seen[0] * .3f, seen[1] / seen[0]);
+                break;
+            }
+        app.bank.removeVideo (id);
     }
     // retouche : neutre = image intacte ; chaque reglage change quelque chose
     p.current = 0;
