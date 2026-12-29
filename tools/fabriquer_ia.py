@@ -27,25 +27,35 @@ vision = SentenceTransformer("sentence-transformers/clip-ViT-B-32", device="cpu"
 clip = vision[0].model.eval()
 bert, dense = text[0].auto_model.eval(), text[2].linear.eval()
 bert.config._attn_implementation = "eager"
+for m in (clip, bert, dense):
+    m.requires_grad_(False)
 
 
 class Vision(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.clip = clip
+
     def forward(self, image):
-        return clip.get_image_features(pixel_values=image)
+        return self.clip.get_image_features(pixel_values=image)
 
 
 class Text(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.bert, self.dense = bert, dense
+
     def forward(self, mots, masque):
-        h = bert(input_ids=mots, attention_mask=masque)[0]
+        h = self.bert(input_ids=mots, attention_mask=masque)[0]
         m = masque.unsqueeze(-1).to(h.dtype)
-        return dense((h * m).sum(1) / m.sum(1).clamp(min=1e-9))
+        return self.dense((h * m).sum(1) / m.sum(1).clamp(min=1e-9))
 
 
 print("Conversion")
 with torch.no_grad():
-    torch.onnx.export(Vision(), (torch.zeros(1, 3, 224, 224),), str(work / "images.onnx"), input_names=["image"],
+    torch.onnx.export(Vision().eval(), (torch.zeros(1, 3, 224, 224),), str(work / "images.onnx"), input_names=["image"],
                       output_names=["sens"], opset_version=17)
-    torch.onnx.export(Text(), (torch.ones(1, 7, dtype=torch.long), torch.ones(1, 7, dtype=torch.long)), str(work / "texte.onnx"),
+    torch.onnx.export(Text().eval(), (torch.ones(1, 7, dtype=torch.long), torch.ones(1, 7, dtype=torch.long)), str(work / "texte.onnx"),
                       input_names=["mots", "masque"], output_names=["sens"], opset_version=17,
                       dynamic_axes={"mots": {1: "n"}, "masque": {1: "n"}})
 
