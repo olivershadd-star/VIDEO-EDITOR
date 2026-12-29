@@ -1,5 +1,6 @@
 // Essais automatiques de Picture Forge : fausses videos, faux morceau, import, montage, rendu, ecrans.
 #include "Pixels.h"
+#include "SceneView.h"
 #include "Tools.h"
 #include "../src/Pages.h"
 #include <iostream>
@@ -149,7 +150,8 @@ static void testBank (Kit& k, Bank& bank)
         log ("  " + k.videos[i].getFileName() + " : " + juce::String (r.video.frames) + " images en " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms, cadre " + juce::String (r.video.cy, 3) + "/" + juce::String (r.video.ch, 3) + ", plans" + s);
         if (i == 0) { CHECK (r.shots.size() == 4, (int) r.shots.size()); if (r.shots.size() == 4) CHECK (std::abs (r.shots[1].start - 76) <= 2, r.shots[1].start); }
         if (i == 1) { CHECK (std::abs (r.video.ch - .755f) < .04f, r.video.ch); CHECK (r.video.cw > .97f, r.video.cw); }
-        if (i == 3) CHECK (r.shots.size() >= 4, "les plans longs doivent etre partages : " << (int) r.shots.size());
+        if (i == 3) for (auto& q : r.shots) CHECK (q.length <= 250 && q.length >= 60, q.length);
+        if (i == 3) CHECK (r.shots.size() >= 3, "les plans longs doivent etre partages : " << (int) r.shots.size());
         if (i == 4) CHECK (std::any_of (r.shots.begin(), r.shots.end(), [] (auto& q) { return q.status == Status::rejected; }), "");
         bank.add (std::move (r));
     }
@@ -348,6 +350,23 @@ static void snapshots (App& app, const juce::File& out)
             juce::FileOutputStream s (f);
             juce::PNGImageFormat().writeImageToStream (im, s);
             checkLayout (v.page (i), "ecran " + juce::String (i + 1) + " " + juce::String (size.x) + "x" + juce::String (size.y));
+            if (i == 0)
+            {   // la banque, video par video
+                if (auto* on = find<juce::TextButton> (v.page (0), [] (auto& q) { return q.getButtonText() == tr ("Scènes"); }))
+                {
+                    on->onClick();
+                    int most = -1; size_t n = 0;
+                    for (auto& x : app.bank.videos) if (! x.photo && app.bank.scenes (x.id).size() > n) { n = app.bank.scenes (x.id).size(); most = x.id; }
+                    if (auto* z = find<SceneView> (v.page (0), [] (auto&) { return true; }); z && most >= 0) z->open (most, app.bank.scenes (most)[n / 3]);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+                    const auto g = out.getChildFile ("scenes" + juce::String (size.x > 1400 ? "-large" : (size.y > 900 ? "-haut" : "")) + ".png");
+                    if (auto* z = find<SceneStrip> (v.page (0), [] (auto&) { return true; })) for (int k = 0; k < 40; ++k) z->loadPictures();
+                    g.deleteFile(); { juce::FileOutputStream z (g); juce::PNGImageFormat().writeImageToStream (v.createComponentSnapshot (v.getLocalBounds(), true, 1.0f), z); }
+                    checkLayout (v.page (0), "scenes " + juce::String (size.x));
+                    if (auto* off = find<juce::TextButton> (v.page (0), [] (auto& q) { return q.getButtonText() == "Familles"; })) off->onClick();
+                }
+                else CHECK (false, "bouton Scenes");
+            }
             if (i != 2 && i != 3) continue;
             // la retouche, onglet par onglet, et le catalogue
             const juce::String tail (size.x > 1400 ? "-large" : (size.y > 900 ? "-haut" : ""));
@@ -385,6 +404,147 @@ static void snapshots (App& app, const juce::File& out)
         }
 }
 
+static double apart (const Frame&, const Frame&);
+// Le decoupage en scenes : des decors dessines au hasard, montes avec toutes sortes de coupes
+static void testScenes (Ai& ai, const juce::File& out)
+{
+    log ("- decoupage des scenes");
+    const auto dir = out.getChildFile ("scenes");
+    dir.deleteRecursively(); dir.createDirectory();
+    auto path = [&] (const juce::String& n) { return dir.getChildFile (n).getFullPathName(); };
+    auto ffmpeg = [] (juce::StringArray a) { a.insert (0, ff()); a.insert (1, "-y"); a.insert (2, "-nostdin"); a.insert (3, "-loglevel"); a.insert (4, "error"); int code = 1; const auto t = Proc::runForText (a, true, &code); CHECK (code == 0, t); };
+    for (int k = 0; k < 4; ++k)
+    {   // quatre decors differents, camera en mouvement lent, un peu de grain
+        Frame w; w.size (1100, 620); Dice d (11 + k * 7);
+        const int base[3] { 30 + d.i (140), 30 + d.i (140), 30 + d.i (140) };
+        for (size_t i = 0; i < w.px.size(); ++i) w.px[i] = (juce::uint8) base[i % 3];
+        for (int q = 0; q < 60; ++q) { const int x0 = d.i (1050), y0 = d.i (580), ww = 30 + d.i (320), hh = 30 + d.i (240); int c[3]; for (auto& v : c) v = 20 + d.i (220); for (int y = y0; y < juce::jmin (620, y0 + hh); ++y) for (int x = x0; x < juce::jmin (1100, x0 + ww); ++x) for (int z = 0; z < 3; ++z) w.row (y)[x * 3 + z] = (juce::uint8) c[z]; }
+        { juce::FileOutputStream z (juce::File (path ("d" + juce::String (k) + ".png"))); juce::PNGImageFormat().writeImageToStream (w.toImage(), z); }
+        ffmpeg ({ "-loop", "1", "-i", path ("d" + juce::String (k) + ".png"), "-f", "lavfi", "-i", "sine=frequency=220:duration=4", "-t", "4", "-r", "25", "-vf", "crop=960:540:20+t*24:20+t*8,noise=alls=6:allf=t,settb=1/25,fps=25", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", path ("p" + juce::String (k) + ".mp4") });
+    }
+    auto fade = [&] (int a, int b, const juce::String& kind, double length, const juce::String& name) { ffmpeg ({ "-i", path ("p" + juce::String (a) + ".mp4"), "-i", path ("p" + juce::String (b) + ".mp4"), "-filter_complex", "[0:v][1:v]xfade=transition=" + kind + ":duration=" + juce::String (length, 1) + ":offset=" + juce::String (4 - length, 1), "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", path (name) }); };
+    fade (0, 1, "fade", 1, "fondu.mp4"); fade (2, 3, "fade", .4, "fondu court.mp4"); fade (1, 2, "fadeblack", 1, "noir.mp4"); fade (3, 0, "fadewhite", 1, "blanc.mp4");
+    ffmpeg ({ "-i", path ("p0.mp4"), "-vf", "eq=brightness=0.7:enable='between(n,40,42)+between(n,70,71)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", path ("flash.mp4") });
+    ffmpeg ({ "-i", path ("p1.mp4"), "-vf", "eq=brightness='0.35*sin(2*PI*n/7)':eval=frame", "-c:v", "libx264", "-pix_fmt", "yuv420p", path ("stroboscope.mp4") });
+    juce::File (path ("liste.txt")).replaceWithText ("file 'p0.mp4'\nfile 'p1.mp4'\nfile 'p2.mp4'\nfile 'p3.mp4'\n");
+    ffmpeg ({ "-f", "concat", "-safe", "0", "-i", path ("liste.txt"), "-c:v", "libx264", "-c:a", "aac", "-preset", "veryfast", "-pix_fmt", "yuv420p", path ("quatre.mp4") });
+    ffmpeg ({ "-stream_loop", "3", "-i", path ("p0.mp4"), "-c", "copy", path ("longue.mp4") });
+    setUserFolderForTests (dir.getChildFile ("Documents"));
+    Bank bank (ai);
+    auto in = [&] (const juce::String& name, float sense = .5f)
+    {
+        auto r = Importer::read (juce::File (path (name)), bank.newVideoId(), bank.folder(), ai, {}, sense);
+        const int id = r.video.id;
+        CHECK (r.error.isEmpty(), r.error);
+        bank.add (std::move (r));
+        juce::String l = "  " + name.paddedRight (' ', 17);
+        for (int s : bank.scenes (id)) l << bank.shot (s)->start << "-" << bank.shot (s)->start + bank.shot (s)->length << "  ";
+        log (l);
+        return id;
+    };
+    auto cutsNear = [&] (int id, std::vector<int> wanted, int slack)
+    {
+        const auto v = bank.scenes (id);
+        CHECK (v.size() == wanted.size() + 1, bank.video (id)->name << " : " << (int) v.size() << " scenes");
+        for (size_t i = 0; i + 1 < v.size() && i < wanted.size(); ++i) { const auto *a = bank.shot (v[i]), *b = bank.shot (v[i + 1]); CHECK (a->start + a->length <= wanted[i] + slack && b->start >= wanted[i] - slack && b->start >= a->start + a->length, bank.video (id)->name << " coupe " << a->start + a->length << " " << b->start); }
+    };
+    cutsNear (in ("fondu.mp4"), { 88 }, 15); cutsNear (in ("fondu court.mp4"), { 95 }, 9); cutsNear (in ("noir.mp4"), { 88 }, 15); cutsNear (in ("blanc.mp4"), { 88 }, 15);
+    cutsNear (in ("flash.mp4"), {}, 0); cutsNear (in ("stroboscope.mp4"), {}, 0);
+    const int four = in ("quatre.mp4");
+    cutsNear (four, { 100, 200, 300 }, 2);
+    // gestes a la main : couper, deplacer, recoller, ecarter, et tout annuler
+    auto shape = [&] { juce::String s; for (int id : bank.scenes (four)) { const auto* q = bank.shot (id); s << q->start << "+" << q->length << (bank.usable (*q) ? "" : "x") << " "; } return s; };
+    auto places = [&] { return shape().removeCharacters ("x"); };
+    const auto first = bank.scenes (four);
+    bank.moveShot (first[1], bank.createFamily ("Ma famille"));
+    const auto start = shape();
+    bank.shot (first[1])->favourite = true;
+    CHECK (bank.cutScene (first[1], bank.shot (first[1])->start + 3).empty(), "trop pres du bord");
+    const auto halves = bank.cutScene (first[1], 150);
+    CHECK (halves.size() == 2 && bank.scenes (four).size() == 5, shape());
+    if (halves.size() != 2) return;
+    CHECK (bank.shot (halves[0])->favourite && bank.familyName (bank.shot (halves[1])->family) == "Ma famille", "les deux moities gardent le rangement");
+    CHECK (bank.shot (first[1])->status == Status::retired && ! bank.usable (*bank.shot (first[1])), "l'ancien plan reste, cache");
+    const auto moved = bank.moveCut (halves[0], halves[1], 170);
+    CHECK (moved.size() == 2 && bank.shot (moved[1])->start == 170, shape());
+    CHECK (bank.moveCut (moved[0], moved[1], 5).empty(), "une coupe ne passe pas par-dessus sa voisine");
+    const auto one = bank.joinScenes ({ bank.scenes (four).front(), moved[1] });
+    CHECK (one.size() == 1 && bank.scenes (four).size() == 3 && bank.shot (one[0])->start == 0, shape());
+    bank.rejectScenes ({ one[0] }, true);
+    CHECK (! bank.usable (*bank.shot (one[0])), "");
+    for (int i = 0; i < 4; ++i) CHECK (bank.undoScenes(), "");
+    CHECK (shape() == start && ! bank.canUndoScenes(), shape());
+    // la banque relue est la meme
+    { bank.changed(); Bank again (ai); again.load(); CHECK (again.scenes (four) == bank.scenes (four) && again.shots.size() == bank.shots.size(), ""); }
+    // redecouper depuis la banque : une video sans mesures (importee en 0.2.2), sans jamais laisser de trou ni de doublon
+    auto wait = [] (auto&& busy) { const auto t0 = juce::Time::getMillisecondCounter(); while (busy() && juce::Time::getMillisecondCounter() - t0 < 60000) juce::MessageManager::getInstance()->runDispatchLoopUntil (30); juce::MessageManager::getInstance()->runDispatchLoopUntil (120); };
+    {
+        SceneWorker work (bank);
+        const auto keep = bank.scenes (four);
+        bank.cutScene (keep[2], 250);
+        CHECK (traceFile (bank.folder(), four).deleteFile(), "");
+        work.recut ({ four }, .5f);
+        CHECK (work.cutting(), "");
+        wait ([&] { return work.busy(); });
+        CHECK (! work.cutting() && places() == start.removeCharacters ("x") && traceFile (bank.folder(), four).existsAsFile(), shape());
+        const auto cut = bank.cutScene (bank.scenes (four)[0], 50);
+        for (int id : cut) CHECK (! bank.shot (id)->studied, "");
+        work.look ({ *bank.shot (cut[0]), *bank.shot (cut[1]) });
+        wait ([&] { return work.busy(); });
+        for (int id : cut) CHECK (bank.shot (id)->studied, "une scene coupee a la main doit etre etudiee");
+        const int much = in ("longue.mp4", 1.0f), few = in ("longue.mp4", 0.0f);
+        CHECK (bank.scenes (much).size() >= bank.scenes (few).size() && bank.scenes (few).size() >= 1, "");
+        int covered = 0; for (int id : bank.scenes (few)) covered += bank.shot (id)->length;
+        CHECK (covered > 360, covered);
+    }
+    // un fichier par scene : bonne duree, bonne image, avec le son
+    {
+        SceneExporter x;
+        std::vector<SceneExporter::Item> items;
+        const auto v = bank.scenes (four);
+        for (size_t i = 0; i < v.size(); ++i) { const auto* q = bank.shot (v[i]); items.push_back ({ path ("quatre.mp4"), "00" + juce::String ((int) i + 1) + tr (" - scène"), toSeconds (q->start), toSeconds (q->length) }); }
+        const auto to = dir.getChildFile (tr ("quatre - scènes"));
+        CHECK (x.start (items, to), "");
+        wait ([&] { return x.busy(); });
+        const auto st = x.state();
+        CHECK (st.finished && st.done == (int) items.size() && st.failed == 0, st.error);
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            const auto f = to.getChildFile (items[i].name + ".mp4");
+            const auto text = Proc::runForText ({ ff(), "-hide_banner", "-i", f.getFullPathName() }, true);
+            const double dur = text.fromFirstOccurrenceOf ("Duration: ", false, false).substring (6, 11).getDoubleValue();
+            CHECK (std::abs (dur - items[i].length) < .12 && text.contains ("960x540") && text.contains ("Audio: aac"), items[i].name << " " << dur << " pour " << items[i].length);
+            const auto back = Importer::read (f, 700 + (int) i, bank.folder(), ai, {});
+            Frame a, b; Pack p (Bank::pack (bank.folder(), 700 + (int) i));
+            bank.frame (four, toFrame (items[i].start) + 5, a); p.frame (5, b);
+            CHECK (apart (a, b) < 6, "image " << apart (a, b));
+        }
+        log ("  export : " + juce::String (st.done) + " fichiers");
+    }
+    // l'equilibre : un film de 60 scenes face a une video de 3
+    {
+        Bank b2 (ai);
+        for (int v = 1; v <= 2; ++v)
+        {
+            Video q; q.id = v; q.frames = 9000; q.name = "v" + juce::String (v); b2.videos.push_back (q);
+            for (int i = 0; i < (v == 1 ? 60 : 3); ++i) { Shot s; s.id = v * 1000 + i; s.video = v; s.start = i * 100; s.length = 100; s.light = .4f; s.motion = .1f + .012f * (float) (i % 60); s.sharp = .6f; b2.shots.push_back (s); }
+        }
+        b2.reindex();
+        Project p;
+        p.duration = 90; p.bpm = 120; Block k; k.t1 = 90; k.type = bChorus; k.intensity = .6f; p.blocks = { k }; p.style = factoryStyles()[0];
+        float part[2] {};
+        for (int on = 0; on < 2; ++on)
+        {
+            p.balance = (float) on;
+            int small = 0, all = 0;
+            for (int seed = 1; seed <= 6; ++seed) for (auto& c : Engine (b2, p).make (seed, 1).clips) if (c.shot >= 0) { ++all; small += c.shot >= 2000; }
+            part[on] = (float) small / (float) juce::jmax (1, all);
+        }
+        log ("  part de la petite video : " + juce::String (part[0] * 100, 0) + " % sans equilibre, " + juce::String (part[1] * 100, 0) + " % avec");
+        CHECK (part[1] > part[0] * 1.8f && part[1] < .6f, part[1]);
+    }
+}
+
 static double apart (const Frame& a, const Frame& b)
 {
     if (a.w != b.w || a.h != b.h) return 999;
@@ -419,6 +579,13 @@ static void testTools (App& app, const juce::File& out)
         CHECK (d < 22, fxName (id) << " : l'apercu et le rendu different de " << d);
     }
     log ("  " + juce::String (numFx) + " effets ; plus gros ecart entre petit et grand : " + who + " " + juce::String (worst, 1));
+    Frame decor;
+    {
+        auto& w = decor; w.size (1100, 620); w.black(); Dice d (3);      // un decor fait de formes au hasard
+          for (int k = 0; k < 140; ++k) { const int x0 = d.i (1050), y0 = d.i (580), ww = 20 + d.i (220), hh = 20 + d.i (160), c0 = 20 + d.i (220), c1 = 20 + d.i (220), c2 = 20 + d.i (220); for (int y = y0; y < juce::jmin (620, y0 + hh); ++y) for (int x = x0; x < juce::jmin (1100, x0 + ww); ++x) { auto* o = w.row (y) + x * 3; o[0] = (juce::uint8) c0; o[1] = (juce::uint8) c1; o[2] = (juce::uint8) c2; } }
+    }
+    const auto scene = shrunk (decor, 480, 270);
+    B = scene;
     // un passage part de l'ancienne image et arrive sur la nouvelle
     for (int k = 1; k < numTransitions; ++k)
     {
@@ -428,12 +595,6 @@ static void testTools (App& app, const juce::File& out)
         CHECK (apart (f, A) < 6, transitionName (k) << " depart " << apart (f, A)); CHECK (apart (g, B) < 6, transitionName (k) << " arrivee " << apart (g, B));
         CHECK (apart (h, A) > 2 && apart (h, B) > 2, transitionName (k) << " milieu");
     }
-    Frame decor;
-    {
-        auto& w = decor; w.size (1100, 620); w.black(); Dice d (3);      // un decor fait de formes au hasard
-          for (int k = 0; k < 140; ++k) { const int x0 = d.i (1050), y0 = d.i (580), ww = 20 + d.i (220), hh = 20 + d.i (160), c0 = 20 + d.i (220), c1 = 20 + d.i (220), c2 = 20 + d.i (220); for (int y = y0; y < juce::jmin (620, y0 + hh); ++y) for (int x = x0; x < juce::jmin (1100, x0 + ww); ++x) { auto* o = w.row (y) + x * 3; o[0] = (juce::uint8) c0; o[1] = (juce::uint8) c1; o[2] = (juce::uint8) c2; } }
-    }
-    const auto scene = shrunk (decor, 480, 270);
     // deplacement mesure, puis stabilisation
     for (auto d : { juce::Point<int> (5, 0), juce::Point<int> (-7, 4), juce::Point<int> (0, -6) })
     {
@@ -1011,6 +1172,7 @@ int main (int argc, char** argv)
         app.dirty = false;
         testPhotos (kit, home);
         testLikeUser (kit, home);
+        { Ai eye; prepareAi (eye); testScenes (eye, out); }
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     log (failures == 0 ? juce::String ("TOUT EST BON") : juce::String (failures) + " ECHEC(S)");

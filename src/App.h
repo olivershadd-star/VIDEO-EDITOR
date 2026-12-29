@@ -46,6 +46,8 @@ public:
     Ai ai;
     Bank bank { ai };
     Importer importer { bank };
+    SceneWorker scenes { bank };
+    SceneExporter exporter;
     Project project;
     Player player;
     RenderJob job;

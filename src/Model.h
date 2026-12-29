@@ -26,10 +26,11 @@ struct Video
     float cx = 0, cy = 0, cw = 1, ch = 1;   // partie utile (bandes noires enlevees), en fractions
     int frames = 0;
     bool photo = false;
+    float sense = 0.5f;                  // reglage peu / beaucoup de coupes
 };
 constexpr int photoLength = 1 << 20;      // une photo dure aussi longtemps qu'on veut
 
-enum class Status { ok = 0, verify = 1, rejected = 2 };
+enum class Status { ok = 0, verify = 1, rejected = 2, retired = 3 };       // retired : ancienne coupe, gardee pour les montages deja faits
 
 struct Shot
 {
@@ -193,6 +194,7 @@ struct Project
     // Outils automatiques
     float autoColour = 0;                // correction de lumiere et de couleur, 0 a 1
     bool aimSubject = true, bestMoment = true, steadyAll = false;
+    float balance = 0.5f;                // 0 : un long film domine ; 1 : les videos courtes passent bien plus souvent
     juce::String modelPhoto;             // image dont le clip prend les couleurs
     float modelMean[3] {}, modelDev[3] {}, modelAmount = 0;
     bool wholePhotos = true;             // photos en hauteur : entieres sur fond flou, ou recadrees

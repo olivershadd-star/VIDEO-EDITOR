@@ -412,7 +412,7 @@ juce::var Project::toVar() const
                   { "blocs", list (blocks, [] (const Block& b) { return obj ({ { "a", b.t0 }, { "b", b.t1 }, { "type", b.type }, { "intensite", b.intensity }, { "effetsPropres", b.ownFx }, { "effets", fxToVar (b.fx) } }); }) },
                   { "texte", list (lines, [] (const Line& l) { return obj ({ { "t", l.text }, { "a", l.t0 }, { "b", l.t1 }, { "plan", l.shot }, { "famille", l.family } }); }) },
                   { "style", style.toVar() }, { "actuelle", current }, { "afficheTexte", showText }, { "photosEntieres", wholePhotos }, { "basses", bytes (bass) }, { "aigus", bytes (treble) },
-                  { "couleurAuto", autoColour }, { "viseSujet", aimSubject }, { "momentFort", bestMoment }, { "stableTout", steadyAll }, { "modele", modelPhoto }, { "modeleForce", modelAmount },
+                  { "couleurAuto", autoColour }, { "viseSujet", aimSubject }, { "momentFort", bestMoment }, { "equilibre", balance }, { "stableTout", steadyAll }, { "modele", modelPhoto }, { "modeleForce", modelAmount },
                   { "modeleCouleurs", juce::Array<juce::var> { modelMean[0], modelMean[1], modelMean[2], modelDev[0], modelDev[1], modelDev[2] } }, { "jetes", list (thrown, same) },
                   { "versions", list (versions, [] (const Version& x) { return obj ({ { "nom", x.name }, { "tirage", x.seed }, { "caractere", x.flavour }, { "gardee", x.kept }, { "plans", list (x.clips, clipToVar) } }); }) } });
 }
@@ -431,6 +431,7 @@ Project Project::fromVar (const juce::var& v)
     p.bass = floats (v["basses"]); p.treble = floats (v["aigus"]);
     p.autoColour = juce::jlimit (0.0f, 1.0f, num (v, "couleurAuto", 0));
     p.aimSubject = v.hasProperty ("viseSujet") ? (bool) v["viseSujet"] : true;
+    p.balance = juce::jlimit (0.0f, 1.0f, num (v, "equilibre", 0.5));
     p.bestMoment = v.hasProperty ("momentFort") ? (bool) v["momentFort"] : true;
     p.steadyAll = (bool) v["stableTout"];
     p.modelPhoto = v["modele"].toString(); p.modelAmount = juce::jlimit (0.0f, 1.0f, num (v, "modeleForce", 0));

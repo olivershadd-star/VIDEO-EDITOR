@@ -1,6 +1,7 @@
 #pragma once
 #include "Study.h"
 #include "Proc.h"
+#include "Scenes.h"
 
 namespace pf
 {
@@ -56,7 +57,7 @@ public:
     juce::String familyName (int id) const;
     int countIn (int family) const;
     int countStatus (Status) const;
-    bool usable (const Shot& s) const { return s.status != Status::rejected; }
+    bool usable (const Shot& s) const { return s.status != Status::rejected && s.status != Status::retired; }
 
     juce::Image picture (int video, int frame) const;           // image allegee, decodee
     bool frame (int video, int index, Frame& out) const;
@@ -74,6 +75,17 @@ public:
     void moveShot (int shotId, int family);
     void setStatus (int shotId, Status, const juce::String& reason = {});
     void changed (bool alsoSave = true);
+
+    // Les scenes d'une video, dans l'ordre. Changer une coupe cree de nouveaux plans ; les anciens restent caches, pour les montages deja faits.
+    std::vector<int> scenes (int video) const;
+    std::vector<int> replaceScenes (int video, const std::vector<int>& gone, std::vector<Shot> born, bool remember = true);
+    std::vector<int> cutScene (int shotId, int frame);           // frame : image de la video
+    std::vector<int> joinScenes (const std::vector<int>& ids);
+    std::vector<int> moveCut (int left, int right, int frame);
+    void rejectScenes (const std::vector<int>& ids, bool reject);
+    bool undoScenes();
+    bool canUndoScenes() const { return ! edits.empty(); }
+    static constexpr int shortestScene = 8;
     int relink (const juce::File& folder);                       // retrouve les videos deplacees
     int missing() const;
     void reindex() { rebuildIndex(); }
@@ -87,6 +99,9 @@ public:
 
 private:
     int nextVideo = 1, nextShot = 1, nextFamily = 1;
+    struct Edit { std::vector<int> born; std::vector<std::tuple<int, Status, juce::String>> before; };
+    std::vector<Edit> edits;
+    void remember (Edit e) { edits.push_back (std::move (e)); if (edits.size() > 60) edits.erase (edits.begin()); }
     std::map<int, size_t> index;
     std::map<int, juce::Image> thumbs;
     struct Reader { std::unique_ptr<juce::FileInputStream> in; std::vector<juce::int64> at; };
@@ -109,7 +124,7 @@ public:
     struct State { int done = 0, total = 0; float progress = 0; juce::String name; int failed = 0; juce::String lastError; };
     State state() const;
     bool busy() const { return working; }
-    static ImportResult read (const juce::File&, int id, const juce::File& bankFolder, Ai&, const std::function<bool (float)>& progress);
+    static ImportResult read (const juce::File&, int id, const juce::File& bankFolder, Ai&, const std::function<bool (float)>& progress, float sense = 0.5f);
     static ImportResult readStill (const juce::File&, int id, const juce::File& bankFolder, Ai&);
     static bool isVideo (const juce::File&);
     static bool isPhoto (const juce::File&);

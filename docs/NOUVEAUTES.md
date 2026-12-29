@@ -1,8 +1,21 @@
 ## Télécharger
 
-Prends **Picture-Forge-0.2.2-Windows.zip** juste en dessous, décompresse-le en entier, puis double-clique sur **Picture Forge.exe**. Rien d'autre à installer. Ta banque, tes projets et tes styles sont repris, et tes montages déjà tirés ne changent pas.
+Prends **Picture-Forge-0.2.3-Windows.zip** juste en dessous, décompresse-le en entier, puis double-clique sur **Picture Forge.exe**. Rien d'autre à installer. Ta banque, tes projets et tes styles sont repris, et tes montages déjà tirés ne changent pas.
 
 Si Windows affiche « Windows a protégé votre ordinateur » : *Informations complémentaires*, puis *Exécuter quand même*.
+
+## Nouveau dans la 0.2.3 : les scènes
+
+- **Découpage plus juste :** les fondus et les passages au noir sont repérés, les flashs et le stroboscope ne coupent plus. Les longues scènes sont partagées là où l'image change le plus.
+- **Écran « Scènes »** dans la Banque : chaque vidéo avec toutes ses scènes et sa bande complète, une règle en minutes et un zoom.
+- **Corriger à la main :** couper, recoller, déplacer une coupe, écarter une scène ou tout un passage, annuler.
+- **« Peu ou beaucoup de coupes »**, puis « Redécouper » une vidéo ou toute la banque, sans rien réimporter.
+- **Exporter** les scènes choisies, ou toutes, en fichiers séparés avec leur son.
+- **« Équilibre vidéos »** (écran Style) : un long film ne prend plus toute la place dans le tirage.
+
+Pour les vidéos déjà importées, ouvre « Scènes » et clique sur « Toute la banque » pour profiter du nouveau découpage. Tes montages déjà tirés gardent leurs plans.
+
+## Avant
 
 **0.2.2** : « Couleurs d'une image » et la correction auto s'appliquent aussi aux images superposées et aux fonds remplacés.
 

@@ -35,6 +35,10 @@ Engine::Pool Engine::pool() const
     p.energy.resize (o.size());
     for (size_t i = 0; i < o.size(); ++i)
         p.energy[o[i]] = 0.5f * (o.size() > 1 ? (float) i / (float) (o.size() - 1) : 0.5f) + 0.5f * p.shots[o[i]]->motion;
+    // un film de 500 scenes ne doit pas noyer une video de 5
+    std::map<int, int> many;
+    for (auto* s : p.shots) ++many[s->video];
+    for (auto* s : p.shots) p.chance.push_back (std::pow ((float) many[s->video], -project.balance));
     for (auto* s : p.shots) { p.longest = juce::jmax (p.longest, (float) s->length); if (! s->photo) p.longestFilm = juce::jmax (p.longestFilm, (float) s->length); }
     return p;
 }
@@ -108,7 +112,7 @@ int Engine::pick (const Pool& p, const std::vector<float>& v, float randomness, 
     const float heat = 0.05f + randomness * randomness * 1.6f;
     double sum = 0;
     std::vector<double> w (v.size());
-    for (size_t i = 0; i < v.size(); ++i) sum += w[i] = std::exp ((v[i] - top) / heat);
+    for (size_t i = 0; i < v.size(); ++i) sum += w[i] = std::exp ((v[i] - top) / heat) * p.chance[i];
     double r = dice.f() * sum;
     for (size_t i = 0; i < v.size(); ++i)
         if ((r -= w[i]) <= 0) return p.shots[i]->id;
@@ -475,7 +479,7 @@ void Engine::dress (std::vector<Clip>& clips, int first, int last, const float* 
             const auto* mine = bank.shot (c.shot);
             for (int k = 0; k < 12; ++k)
             {
-                const auto* o = p.shots[(size_t) dice.i ((int) p.shots.size())];
+                const auto* o = bank.shot (pick (p, std::vector<float> (p.shots.size(), 0.0f), 0.5f, dice));
                 if (o->id == c.shot || (mine && o->video == mine->video && k < 8) || (o->length < len / 2 && k < 10)) continue;
                 c.overlayShot = o->id;
                 const float w = dice.f();

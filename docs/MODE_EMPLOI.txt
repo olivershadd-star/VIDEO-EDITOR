@@ -6,7 +6,7 @@ En bref : 1 Banque, 2 Morceau, 3 Montage, 4 Style, 5 Rendu. Les cinq écrans son
 1. BANQUE
 Dépose des vidéos, des photos ou un dossier entier n'importe où dans la fenêtre, même en vrac.
 Photos acceptées : jpg, png, webp, bmp, tif, avif. Les HEIC d'iPhone doivent d'abord être converties en jpg.
-Chaque vidéo est coupée à chaque changement de plan. L'IA regarde les plans et forme les familles toute seule.
+Chaque vidéo est découpée en scènes : coupes franches, fondus, passages au noir. Les flashs ne coupent pas. Une scène de plus de 10 secondes est partagée là où l'image change le plus. L'IA regarde les plans et forme les familles toute seule.
 - Passe la souris sur une vignette : elle bouge.
 - Écris dans la recherche avec tes mots : « un visage dans le noir », « de l'eau qui coule ».
 - Glisse une vignette sur une famille pour la ranger. Ton choix passe toujours avant celui de l'IA.
@@ -15,6 +15,15 @@ Chaque vidéo est coupée à chaque changement de plan. L'IA regarde les plans e
 - « Écartés » : images noires, doublons, génériques. Rien n'est effacé, tu peux les reprendre.
 - « Reclasser » refait les familles automatiques. Ce que tu as nommé ou déplacé ne bouge pas.
 - « Vidéos » et « Photos » ne montrent que l'un ou l'autre.
+Voir et corriger le découpage : bouton « Scènes », en bas (ou double-clic sur une vignette).
+- À gauche tes vidéos, au milieu leurs scènes dans l'ordre, dessous la bande de la vidéo entière.
+- Molette sur la bande : zoom. Majuscule + molette, ou la petite barre du bas : avancer dans la vidéo.
+- Couper : double-clic sur la bande, ou touche C au trait blanc. Déplacer une coupe : glisse le trait orange. Recoller : touche M.
+- Écarter une scène : touche X. Pour tout un passage (générique, pub) : clique la première scène, puis la dernière en tenant Majuscule.
+- « Annuler » (touche Z) revient sur tes dernières coupes.
+- « Coupes » : à gauche peu, à droite beaucoup. « Redécouper » refait cette vidéo, « Toute la banque » les refait toutes. Les coupes faites à la main sont remplacées.
+- Exporter : chaque scène devient un fichier mp4 avec son son, dans un nouveau dossier. Tes vidéos d'origine ne sont jamais modifiées.
+- Un montage déjà tiré garde ses plans, même si tu changes les coupes ensuite.
 L'import des vidéos peut être long, les photos vont très vite. Tu peux continuer à travailler, ou le laisser tourner la nuit.
 
 
@@ -57,6 +66,7 @@ Dix styles d'origine. Tout se modifie : durée des plans, moment des coupes, pas
 - « Ajouter un effet » ouvre le catalogue : cinquante effets essayés sur ton image. Survole pour les voir bouger.
 - Chaque effet est fixe, ou suit le kick, les basses, les aigus ou l'intensité. Le bouton « ... » ouvre ses autres réglages, sa place dans l'ordre et l'interrupteur.
 - Les passages sont dosés par sortes : coupe, fondu, flash, noir, mouvement, signal. Le programme choisit ensuite lequel d'après les deux images.
+- « Équilibre vidéos » : à droite, les vidéos courtes passent plus souvent face à un long film.
 - Outils automatiques : viser le sujet, moment fort, stabiliser, correction auto, et « Couleurs d'une image » pour donner au clip l'ambiance d'une photo que tu aimes.
 - Stroboscope : cet effet peut gêner les personnes sensibles aux flashs. Il n'est jamais tiré au hasard.
 - « Ce bloc » donne à un seul bloc ses propres effets.

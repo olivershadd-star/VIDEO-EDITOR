@@ -202,7 +202,7 @@ void ShotGrid::paint (juce::Graphics& g)
         if (c.getY() > clip.getBottom()) break;
         const auto* s = app.bank.shot (shots[(size_t) i]);
         if (s == nullptr) continue;
-        const bool mine = s->id == selected;
+        const bool mine = s->id == selected || marked.count (s->id) > 0;
         g.setColour (Pal::panelHi); g.fillRect (c);
         auto pic = c.withTrimmedBottom (captions ? 20 : 0);
         drawShot (g, pic, i == over && tick > 0 ? app.bank.picture (s->video, s->start + (tick * 2) % juce::jmax (1, s->length)) : app.bank.thumb (s->id));
@@ -212,7 +212,7 @@ void ShotGrid::paint (juce::Graphics& g)
             g.setFont (Pal::sans (12)); g.setColour (Pal::dim);
             g.drawText (s->photo ? juce::String ("photo") : juce::String (s->length / (double) fps, 1).replaceCharacter ('.', ',') + " s", t.removeFromRight (38), juce::Justification::centredRight);
             g.setColour (Pal::text);
-            g.drawFittedText (s->status == Status::ok ? app.bank.familyName (s->family) : s->reason, t, juce::Justification::centredLeft, 1, .8f);
+            g.drawFittedText (times ? clockText (toSeconds (s->start)) + (s->status == Status::ok ? juce::String() : "  " + s->reason) : (s->status == Status::ok ? app.bank.familyName (s->family) : s->reason), t, juce::Justification::centredLeft, 1, .8f);
         }
         if (s->favourite) { g.setColour (Pal::amber); g.fillEllipse (pic.toFloat().removeFromRight (16).removeFromTop (16).reduced (4)); }
         g.setColour (mine ? juce::Colours::white : (i == over ? Pal::red : Pal::edge));
@@ -233,6 +233,7 @@ void ShotGrid::mouseDown (const juce::MouseEvent& e)
     selected = shots[(size_t) i];
     repaint();
     if (e.mods.isPopupMenu() && onMenu) onMenu (selected, e.getScreenPosition());
+    else if (onMark) onMark (selected, e.mods.isShiftDown(), e.mods.isCommandDown());
     else if (onPick) onPick (selected);
 }
 void ShotGrid::mouseDoubleClick (const juce::MouseEvent& e) { const int i = at (e.getPosition()); if (i >= 0 && onDouble) onDouble (shots[(size_t) i]); }
@@ -244,6 +245,7 @@ void ShotGrid::mouseDrag (const juce::MouseEvent& e)
 }
 
 void ShotPlayer::setShot (int id) { if (id == shot) return; shot = id; frame = 0; image = {}; if (const auto* s = app.bank.shot (id)) image = app.bank.picture (s->video, s->start); if (id >= 0) startTimerHz (fps); else stopTimer(); repaint(); }
+void ShotPlayer::showFrame (int video, int f) { stopTimer(); shot = -2; image = app.bank.picture (video, f); repaint(); }
 void ShotPlayer::timerCallback()
 {
     if (! isShowing() || ! moving) return;

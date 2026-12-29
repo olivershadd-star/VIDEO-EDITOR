@@ -84,7 +84,7 @@ bool Bank::save() const
     for (auto& v : videos)
     {
         auto* o = new juce::DynamicObject();
-        o->setProperty ("id", v.id); o->setProperty ("chemin", v.path); o->setProperty ("nom", v.name); o->setProperty ("duree", v.duration); o->setProperty ("images", v.frames); o->setProperty ("photo", v.photo);
+        o->setProperty ("id", v.id); o->setProperty ("chemin", v.path); o->setProperty ("nom", v.name); o->setProperty ("duree", v.duration); o->setProperty ("images", v.frames); o->setProperty ("photo", v.photo); o->setProperty ("coupes", v.sense);
         juce::Array<juce::var> c { v.cx, v.cy, v.cw, v.ch };
         o->setProperty ("cadre", c);
         vs.add (juce::var (o));
@@ -103,7 +103,7 @@ bool Bank::save() const
             for (auto x : s.dev) e.add (x);
             o->setProperty ("releves", e);
         }
-        o->setProperty ("sens", embeddingToVar (s.meaning));
+        if (s.status != Status::retired) o->setProperty ("sens", embeddingToVar (s.meaning));
         ss.add (juce::var (o));
     }
     for (auto& f : families)
@@ -120,7 +120,7 @@ bool Bank::save() const
 
 void Bank::load()
 {
-    videos.clear(); shots.clear(); families.clear(); thumbs.clear(); readers.clear();
+    videos.clear(); shots.clear(); families.clear(); thumbs.clear(); readers.clear(); edits.clear();
     nextVideo = nextShot = nextFamily = 1;
     juce::var v;
     if (juce::JSON::parse (folder().getChildFile ("banque.json").loadFileAsString(), v).wasOk())
@@ -129,7 +129,7 @@ void Bank::load()
             for (auto& x : *a)
             {
                 Video q;
-                q.id = (int) x["id"]; q.path = x["chemin"].toString(); q.name = x["nom"].toString(); q.duration = (double) x["duree"]; q.frames = (int) x["images"]; q.photo = (bool) x["photo"];
+                q.id = (int) x["id"]; q.path = x["chemin"].toString(); q.name = x["nom"].toString(); q.duration = (double) x["duree"]; q.frames = (int) x["images"]; q.photo = (bool) x["photo"]; q.sense = x.hasProperty ("coupes") ? juce::jlimit (0.0f, 1.0f, (float) (double) x["coupes"]) : .5f;
                 if (auto* c = x["cadre"].getArray(); c && c->size() == 4) { q.cx = (float) (double) (*c)[0]; q.cy = (float) (double) (*c)[1]; q.cw = (float) (double) (*c)[2]; q.ch = (float) (double) (*c)[3]; }
                 nextVideo = juce::jmax (nextVideo, q.id + 1);
                 videos.push_back (q);
@@ -147,7 +147,7 @@ void Bank::load()
             {
                 Shot s;
                 s.id = (int) x["id"]; s.video = (int) x["video"]; s.start = (int) x["a"]; s.length = (int) x["n"]; s.family = (int) x["famille"]; s.confidence = (float) (double) x["surete"];
-                s.byHand = (bool) x["main"]; s.favourite = (bool) x["coeur"]; s.status = (Status) juce::jlimit (0, 2, (int) x["etat"]); s.reason = x["raison"].toString();
+                s.byHand = (bool) x["main"]; s.favourite = (bool) x["coeur"]; s.status = (Status) juce::jlimit (0, 3, (int) x["etat"]); s.reason = x["raison"].toString();
                 if (auto* m = x["mesures"].getArray(); m && m->size() == 4) { s.light = (float) (double) (*m)[0]; s.motion = (float) (double) (*m)[1]; s.sharp = (float) (double) (*m)[2]; s.warmth = (float) (double) (*m)[3]; }
                 if (auto* e = x["releves"].getArray(); e && e->size() == 18)
                 {
@@ -241,6 +241,7 @@ int Bank::study (const std::vector<Shot>& done)
             s->studied = true; s->faces = d.faces; s->focusX = d.focusX; s->focusY = d.focusY; s->focusW = d.focusW; s->focusH = d.focusH; s->dirX = d.dirX; s->dirY = d.dirY; s->shake = d.shake; s->best = d.best;
             s->aspect = d.aspect; s->low = d.low; s->high = d.high;
             std::copy (std::begin (d.mean), std::end (d.mean), s->mean); std::copy (std::begin (d.dev), std::end (d.dev), s->dev);
+            if (! d.meaning.empty()) s->meaning = d.meaning;
             ++n;
         }
     return n;
@@ -296,6 +297,8 @@ void Bank::removeVideo (int id)
 {
     readers.erase (id);
     pack (folder(), id).deleteFile();
+    traceFile (folder(), id).deleteFile();
+    edits.clear();
     shots.erase (std::remove_if (shots.begin(), shots.end(), [id] (auto& s) { return s.video == id; }), shots.end());
     videos.erase (std::remove_if (videos.begin(), videos.end(), [id] (auto& v) { return v.id == id; }), videos.end());
     thumbs.clear();
@@ -345,6 +348,105 @@ int Bank::relink (const juce::File& where)
         }
     if (n > 0) changed();
     return n;
+}
+
+//------------------------------------------------------------------------------ scenes
+std::vector<int> Bank::scenes (int vid) const
+{
+    std::vector<const Shot*> v;
+    for (auto& s : shots) if (s.video == vid && s.status != Status::retired) v.push_back (&s);
+    std::sort (v.begin(), v.end(), [] (auto* a, auto* b) { return a->start < b->start; });
+    std::vector<int> ids;
+    for (auto* s : v) ids.push_back (s->id);
+    return ids;
+}
+std::vector<int> Bank::replaceScenes (int vid, const std::vector<int>& gone, std::vector<Shot> born, bool keepTrack)
+{
+    Edit e;
+    std::vector<Shot> old;
+    for (int id : gone)
+        if (auto* s = shot (id); s && s->video == vid && s->status != Status::retired) { old.push_back (*s); e.before.push_back ({ id, s->status, s->reason }); }
+    for (auto& b : born)
+    {   // la nouvelle scene herite de ce que tu avais decide pour l'ancienne qu'elle recouvre le plus
+        const Shot* from = nullptr;
+        int most = 0;
+        for (auto& o : old) { const int c = juce::jmin (o.start + o.length, b.start + b.length) - juce::jmax (o.start, b.start); if (c > most) { most = c; from = &o; } }
+        b.video = vid;
+        b.id = nextShot++;
+        if (from && most * 2 > b.length)
+        {
+            b.favourite = b.favourite || from->favourite;
+            if (from->byHand) { b.byHand = true; b.family = from->family; b.confidence = from->confidence; }
+            if (from->status == Status::rejected && (from->reason == tr ("écarté par toi") || from->reason == "doublon")) { b.status = Status::rejected; b.reason = from->reason; }
+            else if (from->byHand && from->status == Status::ok) { b.status = Status::ok; b.reason.clear(); }
+        }
+        e.born.push_back (b.id);
+    }
+    for (int id : gone) if (auto* s = shot (id)) s->status = Status::retired;
+    for (auto& b : born) shots.push_back (std::move (b));
+    const auto ids = e.born;
+    if (keepTrack) remember (std::move (e));
+    rebuildIndex();
+    sortIntoFamilies (false);
+    changed();
+    return ids;
+}
+std::vector<int> Bank::cutScene (int id, int f)
+{
+    const auto* s = shot (id);
+    if (s == nullptr || s->photo || s->status == Status::retired || f < s->start + shortestScene || f > s->start + s->length - shortestScene) return {};
+    auto a = *s, b = *s;
+    a.studied = b.studied = false;
+    a.length = f - s->start; b.start = f; b.length = s->start + s->length - f;
+    return replaceScenes (s->video, { id }, { a, b });
+}
+std::vector<int> Bank::joinScenes (const std::vector<int>& ids)
+{
+    std::vector<Shot> v;
+    for (int id : ids) if (const auto* s = shot (id); s && ! s->photo && s->status != Status::retired) v.push_back (*s);
+    if (v.size() < 2) return {};
+    std::sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+    const int vid = v.front().video, a = v.front().start, b = v.back().start + v.back().length;
+    std::vector<int> gone;
+    for (int id : scenes (vid)) if (const auto* s = shot (id); s->start >= a && s->start < b) gone.push_back (id);      // tout ce qui est entre les deux
+    auto j = *std::max_element (v.begin(), v.end(), [] (auto& x, auto& y) { return x.length < y.length; });
+    if (j.status == Status::rejected) for (auto& x : v) if (x.status != Status::rejected) { j = x; break; }
+    j.start = a; j.length = b - a; j.studied = false;
+    return replaceScenes (vid, gone, { j });
+}
+std::vector<int> Bank::moveCut (int left, int right, int f)
+{
+    const auto *l = shot (left), *r = shot (right);
+    if (l == nullptr || r == nullptr || l->video != r->video || f < l->start + shortestScene || f > r->start + r->length - shortestScene) return {};
+    auto a = *l, b = *r;
+    a.studied = b.studied = false;
+    a.length = f - a.start; b.length = b.start + b.length - f; b.start = f;
+    return replaceScenes (a.video, { left, right }, { a, b });
+}
+void Bank::rejectScenes (const std::vector<int>& ids, bool reject)
+{
+    Edit e;
+    for (int id : ids)
+        if (auto* s = shot (id); s && s->status != Status::retired)
+        {
+            e.before.push_back ({ id, s->status, s->reason });
+            s->status = reject ? Status::rejected : Status::ok;
+            s->reason = reject ? tr ("écarté par toi") : juce::String();
+        }
+    if (e.before.empty()) return;
+    remember (std::move (e));
+    sortIntoFamilies (false);
+    changed();
+}
+bool Bank::undoScenes()
+{
+    if (edits.empty()) return false;
+    const auto e = std::move (edits.back());
+    edits.pop_back();
+    for (int id : e.born) if (auto* s = shot (id)) s->status = Status::retired;
+    for (auto& [id, st, why] : e.before) if (auto* s = shot (id)) { s->status = st; s->reason = why; }
+    changed();
+    return true;
 }
 
 //------------------------------------------------------------------------------ familles
@@ -434,7 +536,7 @@ void Bank::sortIntoFamilies (bool everything)
     }
     // Certains mots "ressemblent a tout" : on retire cette tendance, d'autant plus que la banque est grande
     std::vector<const Shot*> all;
-    for (auto& s : shots) if (! s.meaning.empty()) all.push_back (&s);
+    for (auto& s : shots) if (! s.meaning.empty() && s.status != Status::retired) all.push_back (&s);
     const float trust = (float) all.size() / ((float) all.size() + 60.0f);
     for (auto& l : labels)
     {
@@ -531,11 +633,11 @@ bool Importer::isPhoto (const juce::File& f) { return f.hasFileExtension ("jpg;j
 
 static juce::StringArray base() { return { ffmpegFile().getFullPathName(), "-hide_banner", "-nostdin" }; }
 
-ImportResult Importer::read (const juce::File& file, int id, const juce::File& bankFolder, Ai& ai, const std::function<bool (float)>& progress)
+ImportResult Importer::read (const juce::File& file, int id, const juce::File& bankFolder, Ai& ai, const std::function<bool (float)>& progress, float sense)
 {
     ImportResult r;
     auto& v = r.video;
-    v.id = id; v.path = file.getFullPathName(); v.name = file.getFileNameWithoutExtension();
+    v.id = id; v.path = file.getFullPathName(); v.name = file.getFileNameWithoutExtension(); v.sense = sense;
 
     // 1. Que contient ce fichier ?
     auto a = base();
@@ -595,12 +697,10 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
     packFile.getParentDirectory().createDirectory();
     packFile.deleteFile();
     std::vector<juce::int64> at { 0 };
-    struct Measure { float diff, light, sharp, warm; };
-    std::vector<Measure> ms;
+    Traces ms;
     Frame f;
     f.size (proxyW, proxyH);
-    constexpr int sw = 48, sh = 27, cell = 10;
-    std::vector<float> small (sw * sh * 3), last;
+    std::vector<float> last;
     juce::Image image;
     juce::JPEGImageFormat jpeg;
     jpeg.setQuality (0.62f);
@@ -613,40 +713,7 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
             f.toImage (image);
             jpeg.writeImageToStream (image, out);
             at.push_back (out.getPosition());
-            Measure m {};
-            for (int y = 0; y < sh; ++y)
-                for (int x = 0; x < sw; ++x)
-                {
-                    int s[3] { 0, 0, 0 };
-                    for (int j = 0; j < cell; j += 2)
-                    {
-                        const auto* q = f.row (y * cell + j) + x * cell * 3;
-                        for (int i = 0; i < cell; i += 2, q += 6) { s[0] += q[0]; s[1] += q[1]; s[2] += q[2]; }
-                    }
-                    for (int c = 0; c < 3; ++c) small[(size_t) ((y * sw + x) * 3 + c)] = s[c] / (25.0f * 255.0f);
-                    m.light += (s[0] * .114f + s[1] * .587f + s[2] * .299f) / (25.0f * 255.0f);
-                    m.warm += (s[2] - s[0]) / (25.0f * 255.0f);
-                }
-            m.light /= sw * sh; m.warm /= sw * sh;
-            if (! last.empty())
-            {
-                for (size_t i = 0; i < small.size(); ++i) m.diff += std::abs (small[i] - last[i]);
-                m.diff /= (float) small.size();
-            }
-            last = small;
-            double lap = 0;
-            int cnt = 0;
-            for (int y = 20; y < proxyH - 20; y += 3)
-            {
-                const auto *u = f.row (y - 1) + 1, *c = f.row (y) + 1, *w = f.row (y + 1) + 1;
-                for (int x = 20; x < proxyW - 20; x += 3, ++cnt)
-                {
-                    const int l = 4 * c[x * 3] - c[x * 3 - 3] - c[x * 3 + 3] - u[x * 3] - w[x * 3];
-                    lap += l * l;
-                }
-            }
-            m.sharp = (float) std::sqrt (lap / juce::jmax (1, cnt));
-            ms.push_back (m);
+            ms.push_back (traceOf (f, last));
             if (progress && (ms.size() % 25) == 0 && ! progress ((float) juce::jmin (0.9, ms.size() / (v.duration * fps) * 0.9))) { stopped = true; break; }
         }
         for (auto x : at) out.writeInt64 (x);
@@ -662,83 +729,23 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
         return r;
     }
 
-    // 4. Coupes : un saut nettement plus fort que le mouvement autour de lui
-    std::vector<int> cuts { 0 };
-    for (int i = 1; i < v.frames; ++i)
+    saveTraces (traceFile (bankFolder, id), ms);
+
+    // 4. Les scenes, puis ce que l'IA voit dans chacune
+    for (auto& q : findScenes (ms, sense))
     {
-        float around = 0;
-        int n = 0;
-        for (int k = -3; k <= 3; ++k)
-            if (k != 0 && i + k > 0 && i + k < v.frames) { around += ms[(size_t) (i + k)].diff; ++n; }
-        around /= (float) juce::jmax (1, n);
-        const float x = ms[(size_t) i].diff;
-        if (x > 0.055f && x > around * 2.8f + 0.02f && i - cuts.back() >= 4) cuts.push_back (i);
+        Shot s;
+        s.start = q.start; s.length = q.length;
+        measureShot (ms, s);
+        r.shots.push_back (std::move (s));
     }
-    cuts.push_back (v.frames);
-    for (size_t i = 0; i + 1 < cuts.size(); ++i)
+    Pack pack (packFile);
+    for (size_t i = 0; i < r.shots.size(); ++i)
     {
-        int s0 = cuts[i] + (i > 0 ? 1 : 0), s1 = cuts[i + 1] - (i + 2 < cuts.size() ? 1 : 0);
-        const int n = s1 - s0;
-        if (n < 8) continue;                                   // moins d'un tiers de seconde : inutilisable
-        const int parts = n > 10 * fps ? (int) std::ceil (n / (8.0 * fps)) : 1;
-        for (int k = 0; k < parts; ++k)
-        {
-            Shot s;
-            s.start = s0 + n * k / parts;
-            s.length = s0 + n * (k + 1) / parts - s.start;
-            std::vector<float> sharp;
-            float diff = 0;
-            for (int q = s.start; q < s.start + s.length; ++q)
-            {
-                const auto& m = ms[(size_t) q];
-                s.light += m.light; s.warmth += m.warm;
-                sharp.push_back (m.sharp);
-                if (q > s.start) diff += m.diff;
-            }
-            s.light /= (float) s.length; s.warmth /= (float) s.length;
-            diff /= (float) juce::jmax (1, s.length - 1);
-            s.motion = juce::jlimit (0.0f, 1.0f, std::sqrt (diff / 0.06f));
-            std::nth_element (sharp.begin(), sharp.begin() + (long) sharp.size() / 2, sharp.end());
-            const float sh0 = sharp[sharp.size() / 2];
-            s.sharp = juce::jlimit (0.0f, 1.0f, std::sqrt (sh0 / 40.0f));
-            if (s.light < 0.025f) { s.status = Status::rejected; s.reason = "image noire"; }
-            else if (sh0 < 0.9f && s.light < 0.97f && diff < 0.0006f) { s.status = Status::rejected; s.reason = tr ("image unie"); }
-            else if (sh0 < 1.6f) { s.status = Status::verify; s.reason = tr ("très flou"); }
-            r.shots.push_back (std::move (s));
-        }
+        if (r.shots[i].status != Status::rejected) lookAt (pack, ai, r.shots[i]);
+        if (progress && ! progress (0.9f + 0.1f * (float) (i + 1) / (float) r.shots.size())) { traceFile (bankFolder, id).deleteFile(); packFile.deleteFile(); r.error = tr ("arrêté"); return r; }
     }
-    // 5. L'IA regarde trois images de chaque plan
-    if (ai.ready())
-    {
-        juce::FileInputStream in (packFile);
-        for (size_t i = 0; i < r.shots.size(); ++i)
-        {
-            auto& s = r.shots[i];
-            if (s.status == Status::rejected) continue;
-            Embedding sum;
-            for (float t : { 0.2f, 0.5f, 0.8f })
-            {
-                const auto q = (size_t) juce::jlimit (0, v.frames - 1, s.start + (int) (s.length * t));
-                juce::MemoryBlock data ((size_t) (at[q + 1] - at[q]));
-                in.setPosition (at[q]);
-                in.read (data.getData(), (int) data.getSize());
-                juce::MemoryInputStream m (data, false);
-                const auto g = Frame::from (juce::JPEGImageFormat().decodeImage (m));
-                if (g.w == 0) continue;
-                const auto e = ai.image (g.px.data(), g.w, g.h, g.w * 3);
-                if (sum.empty()) sum = e;
-                else for (size_t k = 0; k < juce::jmin (sum.size(), e.size()); ++k) sum[k] += e[k];
-            }
-            normalise (sum);
-            s.meaning = std::move (sum);
-            if (progress && ! progress (0.9f + 0.1f * (float) i / (float) r.shots.size())) { packFile.deleteFile(); r.error = tr ("arrêté"); return r; }
-        }
-    }
-    {   // sujet, moment fort, mouvement, couleurs
-        Pack pack (packFile);
-        for (auto& s : r.shots) if (s.status != Status::rejected) studyShot (pack, ai, s);
-    }
-    if (r.shots.empty()) { packFile.deleteFile(); r.error = "aucun plan utilisable"; }
+    if (r.shots.empty()) { traceFile (bankFolder, id).deleteFile(); packFile.deleteFile(); r.error = "aucun plan utilisable"; }
     return r;
 }
 

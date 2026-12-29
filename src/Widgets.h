@@ -64,11 +64,14 @@ public:
     void setShots (std::vector<int> ids);
     const std::vector<int>& getShots() const { return shots; }
     int columns = 5;
-    bool captions = true;
+    bool captions = true, times = false;           // times : l'heure de la scene a la place de sa famille
     int selected = -1;
+    std::set<int> marked;                          // selection de plusieurs plans
+    std::function<void (int, bool, bool)> onMark;  // plan, majuscule, ctrl
     std::function<void (int)> onPick, onDouble;
     std::function<void (int, juce::Point<int>)> onMenu;
     int heightFor (int width) const;
+    juce::Rectangle<int> placeOf (int shot) const { for (size_t i = 0; i < shots.size(); ++i) if (shots[i] == shot) return cell ((int) i); return {}; }
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
@@ -90,6 +93,7 @@ class ShotPlayer : public juce::Component, private juce::Timer
 public:
     explicit ShotPlayer (App& a) : app (a) {}
     void setShot (int id);
+    void showFrame (int video, int frame);         // une image fixe, pendant qu'on parcourt la bande
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { moving = ! moving; }
     bool moving = true;

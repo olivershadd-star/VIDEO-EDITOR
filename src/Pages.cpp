@@ -1,4 +1,5 @@
 #include "Pages.h"
+#include "SceneView.h"
 #include "Tools.h"
 
 namespace pf
@@ -82,8 +83,13 @@ private:
 class BankPage : public Page, private juce::Timer
 {
 public:
-    explicit BankPage (App& a) : Page (a), list (a), grid (a), play (a)
+    explicit BankPage (App& a) : Page (a), list (a), grid (a), play (a), scenes (a)
     {
+        addAndMakeVisible (byFamily); addAndMakeVisible (byScene); addChildComponent (scenes);
+        byFamily.setToggleState (true, juce::dontSendNotification);
+        byFamily.onClick = [this] { showScenes (false); };
+        byScene.onClick = [this] { showScenes (true); };
+        grid.onDouble = [this] (int id) { if (const auto* s = app.bank.shot (id); s && ! s->photo) { showScenes (true); scenes.open (s->video, id); } };
         for (auto* c : std::initializer_list<juce::Component*> { &listView, &gridView, &search, &play, &dark, &calm, &wild, &fresh, &onlyFilms, &onlyPhotos, &verify, &rejected, &addFamily, &sort, &addFiles, &addFolder, &pause, &stop, &find, &family, &heart, &reject, &original })
             addAndMakeVisible (c);
         listView.setViewedComponent (&list, false); listView.setScrollBarsShown (true, false); listView.setScrollBarThickness (8);
@@ -135,6 +141,17 @@ public:
         original.onClick = [this] { if (const auto* s = app.bank.shot (app.selectedShot)) if (const auto* v = app.bank.video (s->video)) juce::File (v->path).revealToUser(); };
         startTimer (10);
     }
+    bool key (const juce::KeyPress& k) override { return inScenes && scenes.key (k); }
+    void showScenes (bool on)
+    {
+        inScenes = on;
+        byFamily.setToggleState (! on, juce::dontSendNotification); byScene.setToggleState (on, juce::dontSendNotification);
+        for (auto* c : std::initializer_list<juce::Component*> { &listView, &gridView, &search, &play, &dark, &calm, &wild, &fresh, &onlyFilms, &onlyPhotos, &verify, &rejected, &addFamily, &sort, &family, &heart, &reject, &original }) c->setVisible (! on);
+        scenes.setVisible (on);
+        refresh();
+        repaint();
+        if (auto* p = getParentComponent(); p && isShowing()) p->grabKeyboardFocus();
+    }
     void choose (bool folder)
     {
         chooser = std::make_unique<juce::FileChooser> (folder ? tr ("Choisis un dossier de vidéos et de photos") : tr ("Choisis des vidéos et des photos"), juce::File::getSpecialLocation (juce::File::userMoviesDirectory),
@@ -185,7 +202,8 @@ public:
         juce::String t = busy ? (app.importer.paused() ? "En pause : " : (app.ai.ready() ? tr ("L'IA regarde : ") : "Lecture : ")) + s.name + "   (" + juce::String (juce::jmin (s.done + 1, s.total)) + " sur " + juce::String (s.total) + ")"
                               : countText() + (s.failed > 0 ? tr (".  Fichier refusé : ") + s.lastError : juce::String())
                                     + (! app.aiChecked ? tr (".  L'IA se réveille…") : (app.ai.ready() ? juce::String() : tr (".  IA absente")));
-        const float p = busy ? ((float) s.done + s.progress) / (float) juce::jmax (1, s.total) : 0;
+        float p = busy ? ((float) s.done + s.progress) / (float) juce::jmax (1, s.total) : 0;
+        if (const auto other = scenes.status(); ! busy && other.isNotEmpty()) { t = other; p = scenes.progress(); }
         if (t != status || std::abs (p - progress) > .002f) { status = t; progress = p; repaint (bar); }
         pause.setEnabled (busy); stop.setEnabled (busy);
         pause.setButtonText (app.importer.paused() ? "Reprendre" : "Pause");
@@ -195,7 +213,9 @@ public:
         int photos = 0;
         for (auto& v : app.bank.videos) photos += v.photo;
         const int films = (int) app.bank.videos.size() - photos;
-        return juce::String (films) + tr (films > 1 ? " vidéos (" : " vidéo (") + juce::String ((int) app.bank.shots.size() - photos) + " plans), " + juce::String (photos) + (photos > 1 ? " photos" : " photo");
+        int plans = 0;
+        for (auto& s : app.bank.shots) plans += ! s.photo && s.status != Status::retired;
+        return juce::String (films) + tr (films > 1 ? " vidéos (" : " vidéo (") + juce::String (plans) + tr (" scènes), ") + juce::String (photos) + (photos > 1 ? " photos" : " photo");
     }
     void show()
     {
@@ -231,6 +251,7 @@ public:
     }
     void refresh() override
     {
+        if (inScenes) { scenes.refresh(); find.setVisible (app.bank.missing() > 0); return; }
         list.refresh();
         verify.setButtonText (tr ("À vérifier : ") + juce::String (app.bank.countStatus (Status::verify)));
         rejected.setButtonText (tr ("Écartés : ") + juce::String (app.bank.countStatus (Status::rejected)));
@@ -249,11 +270,14 @@ public:
         bar = r.removeFromBottom (42);
         r.removeFromBottom (gap);
         auto b = bar.reduced (8);
-        addFiles.setBounds (b.removeFromLeft (120)); b.removeFromLeft (6);
-        addFolder.setBounds (b.removeFromLeft (110)); b.removeFromLeft (6);
+        addFiles.setBounds (b.removeFromLeft (100)); b.removeFromLeft (6);
+        addFolder.setBounds (b.removeFromLeft (100)); b.removeFromLeft (14);
+        byFamily.setBounds (b.removeFromLeft (82)); b.removeFromLeft (4);
+        byScene.setBounds (b.removeFromLeft (76)); b.removeFromLeft (6);
         stop.setBounds (b.removeFromRight (70)); b.removeFromRight (6);
         pause.setBounds (b.removeFromRight (82)); b.removeFromRight (6);
         find.setBounds (b.removeFromRight (150));
+        scenes.setBounds (r);
         a1 = r.removeFromLeft (232); r.removeFromLeft (gap);
         a3 = r.removeFromRight (290); r.removeFromRight (gap);
         a2 = r;
@@ -282,15 +306,20 @@ public:
         d.removeFromTop (6);
         original.setBounds (d.removeFromTop (bh));
     }
+    void paintBar (juce::Graphics& g)
+    {
+        drawPanel (g, bar, {});
+        auto b = bar.withTrimmedLeft (398).withTrimmedRight (find.isVisible() ? 330 : 176);
+        if (progress > 0) { auto l = b.removeFromBottom (12).withTrimmedBottom (7).toFloat(); g.setColour (Pal::grid); g.fillRect (l); g.setColour (Pal::red); g.fillRect (l.withWidth (l.getWidth() * juce::jlimit (0.0f, 1.0f, progress))); }
+        g.setColour (Pal::text); g.setFont (Pal::sans (13)); g.drawFittedText (status, b, juce::Justification::centredLeft, 1, .8f);
+    }
     void paint (juce::Graphics& g) override
     {
+        if (inScenes) { paintBar (g); return; }
         drawPanel (g, a1, "FAMILLES", app.ai.ready() ? tr ("trouvées par l'IA") : juce::String());
         drawPanel (g, a2, list.selected == -2 ? tr ("À VÉRIFIER") : (list.selected == -3 ? tr ("ÉCARTÉS") : "PLANS"), juce::String (grid.getShots().size()) + " plans   |   glisse une vignette sur une famille pour la ranger");
         drawPanel (g, a3, "LE PLAN CHOISI");
-        drawPanel (g, bar, {});
-        auto b = bar.withTrimmedLeft (252).withTrimmedRight (find.isVisible() ? 330 : 176);
-        if (progress > 0) { auto l = b.removeFromBottom (12).withTrimmedBottom (7).toFloat(); g.setColour (Pal::grid); g.fillRect (l); g.setColour (Pal::red); g.fillRect (l.withWidth (l.getWidth() * juce::jlimit (0.0f, 1.0f, progress))); }
-        g.setColour (Pal::text); g.setFont (Pal::sans (13)); g.drawFittedText (status, b, juce::Justification::centredLeft, 1, .8f);
+        paintBar (g);
         if (app.bank.shots.empty())
         {
             g.setColour (Pal::dim); g.setFont (Pal::sans (16));
@@ -326,6 +355,9 @@ private:
         addFamily { "+ Famille" }, sort { "Reclasser", tr ("Refait les familles automatiques. Ce que tu as nommé ou déplacé ne bouge pas.") }, addFiles { "+ Fichiers", tr ("Vidéos et photos") }, addFolder { "+ Dossier" }, pause { "Pause" }, stop { "Stop" }, find { tr ("Retrouver les fichiers"), tr ("Des fichiers d'origine ont changé de place") },
         heart { tr ("Coup de cœur"), tr ("Ce plan sera choisi plus souvent") }, reject { tr ("Écarter") }, original { tr ("Montrer le fichier d'origine") };
     juce::ComboBox family;
+    SceneView scenes;
+    Btn byFamily { "Familles", tr ("Les scènes rangées par ce qu'elles montrent") }, byScene { tr ("Scènes"), tr ("Vidéo par vidéo : voir et corriger le découpage") };
+    bool inScenes = false;
     juce::Rectangle<int> a1, a2, a3, bar, infoArea;
     juce::String status;
     float progress = 0;
@@ -951,7 +983,7 @@ public:
     explicit StylePage (App& a) : Page (a), before (a), after (a),
         effects (a, [this] () -> std::vector<Fx>& { return fx(); }, [this] { app.remember(); }, [this] { app.changed(); }), catalogue (a)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &saveAs, &dice, &before, &after, &whole, &block, &add, &back, &effects, &redraw, &whole2, &subject, &moment, &steady, &autoColour, &mood, &modelForce, &noModel }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &saveAs, &dice, &before, &after, &whole, &block, &add, &back, &effects, &redraw, &whole2, &subject, &moment, &steady, &autoColour, &balance, &mood, &modelForce, &noModel }) addAndMakeVisible (c);
         list.setModel (&model); list.setRowHeight (30); list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         search.setTextToShowWhenEmpty ("Chercher un style", Pal::dim.withAlpha (.7f)); search.setIndents (8, 5); search.setFont (Pal::sans (13.5f)); search.onTextChange = [this] { refresh(); };
         for (int i = 0; i < numBlockTypes; ++i) addAndMakeVisible (recipes.add (new RecipeRow (a, i)));
@@ -981,12 +1013,12 @@ public:
         effects.onLive = [this] { after.show (app.player.position(), true); };
         for (auto& [b, flag] : { std::pair<Btn*, bool Project::*> { &subject, &Project::aimSubject }, { &moment, &Project::bestMoment }, { &steady, &Project::steadyAll } })
             b->onClick = [this, f = flag] { app.remember(); app.project.*f = ! (app.project.*f); app.changed(); };
-        for (auto& [k, value] : { std::pair<Knurl*, float Project::*> { &autoColour, &Project::autoColour }, { &modelForce, &Project::modelAmount } })
+        for (auto& [k, value] : { std::pair<Knurl*, float Project::*> { &autoColour, &Project::autoColour }, { &modelForce, &Project::modelAmount }, { &balance, &Project::balance } })
         {
             k->onLive = [this, f = value] (float v, bool start) { if (start) app.remember(); app.project.*f = v; after.show (app.player.position(), true); };
             k->onEnd = [this] { app.changed(); };
         }
-        autoColour.nameWidth = 104; modelForce.nameWidth = 44;
+        autoColour.nameWidth = 96; balance.nameWidth = 104; modelForce.nameWidth = 44;
         mood.onClick = [this]
         {
             chooser = std::make_unique<juce::FileChooser> (tr ("Une image dont tu aimes les couleurs"), juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff");
@@ -1037,6 +1069,7 @@ public:
         steady.setToggleState (app.project.steadyAll, juce::dontSendNotification);
         autoColour.set (app.project.autoColour);
         modelForce.set (app.project.modelAmount);
+        balance.set (app.project.balance);
         const bool has = app.project.modelPhoto.isNotEmpty();
         modelForce.setEnabled (has); noModel.setEnabled (has);
         mood.setButtonText (has ? app.project.modelPhoto.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false) : tr ("Couleurs d'une image…"));
@@ -1053,7 +1086,7 @@ public:
         a1 = r.removeFromLeft (232); r.removeFromLeft (gap);
         a3 = r.removeFromRight (380); r.removeFromRight (gap);
         a4 = r.removeFromBottom (136); r.removeFromBottom (gap);
-        a5 = r.removeFromBottom (96); r.removeFromBottom (gap);
+        a5 = r.removeFromBottom (124); r.removeFromBottom (gap);
         a2 = r;
         auto l = a1.reduced (10).withTrimmedTop (titleH - 8);
         search.setBounds (l.removeFromTop (28)); l.removeFromTop (8);
@@ -1084,7 +1117,10 @@ public:
         auto u2 = u.removeFromTop (24);
         const int w3 = (u1.getWidth() - 12) / 3;
         subject.setBounds (u1.removeFromLeft (w3)); u1.removeFromLeft (6); moment.setBounds (u1.removeFromLeft (w3)); u1.removeFromLeft (6); steady.setBounds (u1);
+        u.removeFromTop (5);
+        auto u3 = u.removeFromTop (24);
         autoColour.setBounds (u2.removeFromLeft (u2.getWidth() * 42 / 100)); u2.removeFromLeft (10);
+        balance.setBounds (u3);
         noModel.setBounds (u2.removeFromRight (24)); u2.removeFromRight (4);
         modelForce.setBounds (u2.removeFromRight (u2.getWidth() / 2 - 4)); u2.removeFromRight (6);
         mood.setBounds (u2);
@@ -1095,7 +1131,7 @@ public:
         drawPanel (g, a2, "LA RECETTE : " + app.project.style.name, "le hasard tire dans ces plages");
         drawPanel (g, a3, "COULEUR ET EFFETS", tr ("au curseur, ") + clockText (app.player.position()));
         drawPanel (g, a4, tr ("RÉGLAGES GÉNÉRAUX"));
-        drawPanel (g, a5, "OUTILS AUTOMATIQUES", tr ("sujet et moment fort : au prochain tirage"));
+        drawPanel (g, a5, "OUTILS AUTOMATIQUES", tr ("sujet, moment fort et équilibre : au prochain tirage"));
         g.setFont (Pal::sans (11.5f)); g.setColour (Pal::dim);
         if (! recipes.isEmpty())
         {
@@ -1145,7 +1181,7 @@ private:
     FxCatalogue catalogue;
     Btn back { "Comme le clip", tr ("Ce bloc reprend les effets de tout le clip") }, subject { "Viser le sujet", tr ("Les cadrages gardent les visages et les sujets dans l'image") }, moment { "Moment fort", tr ("Chaque vidéo démarre là où il se passe quelque chose") }, steady { tr ("Stabiliser les vidéos"), tr ("Enlève les tremblements partout. L'image est un peu resserrée.") },
         mood { {}, tr ("Le clip prend l'ambiance de couleurs de cette image") }, noModel { "x", tr ("Oublier cette image") };
-    Knurl autoColour { "Correction auto", 0, 1, tr ("Rattrape les images trop sombres, trop claires ou trop colorées, dans tout le clip") }, modelForce { "Force", 0, 1 };
+    Knurl autoColour { "Correction auto", 0, 1, tr ("Rattrape les images trop sombres, trop claires ou trop colorées, dans tout le clip") }, modelForce { "Force", 0, 1 }, balance { tr ("Équilibre vidéos"), 0, 1, tr ("À gauche, un long film prend presque toute la place. À droite, les vidéos courtes passent beaucoup plus souvent.") };
     juce::Rectangle<int> a1, a2, a3, a4, a5, heads, names;
     bool ownBlock = false;
     int shown = -2;

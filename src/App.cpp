@@ -354,7 +354,7 @@ bool App::setModelPhoto (const juce::File& f)
 void App::studyOldShots()
 {
     auto todo = std::make_shared<std::vector<Shot>>();
-    for (auto& s : bank.shots) if (! s.studied && s.status != Status::rejected) { Shot q; q.id = s.id; q.video = s.video; q.start = s.start; q.length = s.length; q.photo = s.photo; todo->push_back (q); }
+    for (auto& s : bank.shots) if (! s.studied && bank.usable (s)) { Shot q; q.id = s.id; q.video = s.video; q.start = s.start; q.length = s.length; q.photo = s.photo; todo->push_back (q); }
     if (todo->empty()) return;
     say (tr ("J'étudie les images déjà rangées : sujet, moment fort, mouvement…"));
     helpers.emplace_back ([this, flag = alive, stop = closing, todo, folder = bank.folder()]

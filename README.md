@@ -12,7 +12,7 @@ Prends le fichier **Picture-Forge-…-Windows.zip**, décompresse-le en entier, 
 
 ## Comment ça marche
 
-1. **Banque.** Tu déposes tes vidéos et tes photos, même en vrac. Les vidéos sont coupées en plans, et une IA qui tourne sur ton PC forme les familles d'images toute seule. Tu cherches avec tes mots : « un visage dans le noir ».
+1. **Banque.** Tu déposes tes vidéos et tes photos, même en vrac. Les vidéos sont découpées en scènes, que tu peux corriger et exporter, et une IA qui tourne sur ton PC forme les familles d'images toute seule. Tu cherches avec tes mots : « un visage dans le noir ».
 2. **Morceau.** Le programme trouve le tempo, les kicks et les blocs (intro, couplet, refrain, drop, break…). Tu colles ton texte et tu le cales avec la barre d'espace. Chaque phrase appelle ses images.
 3. **Montage.** Il tire trois versions. Tu gardes, tu jettes, tu verrouilles, tu relances. Les photos sont mises en mouvement : zooms, glissements, secousses au kick, rafales.
 4. **Retouche.** Chaque plan se règle à la main : cadre, vitesse, couleur, superposition, détourage, passage, effets.
@@ -24,6 +24,8 @@ Prends le fichier **Picture-Forge-…-Windows.zip**, décompresse-le en entier, 
 | ![Banque](docs/ecran-1.png) | ![Morceau](docs/ecran-2.png) |
 | **Style** | **Rendu** |
 | ![Style](docs/ecran-4.png) | ![Rendu](docs/ecran-5.png) |
+
+![Le découpage en scènes](docs/scenes.png)
 
 ![Le catalogue d'effets](docs/catalogue.png)
 
