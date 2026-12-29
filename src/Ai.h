@@ -16,6 +16,14 @@ public:
     Embedding image (const juce::uint8* bgr, int w, int h, int stride);
     Embedding text (const juce::String&);
     std::vector<juce::int64> tokens (const juce::String&) const;
+    // Visages et detourage : deux petits modeles a part, utiles meme si le reste manque
+    bool loadEyes (const juce::File& folder);
+    bool seesFaces() const;
+    bool cuts() const;
+    struct Face { float x, y, w, h, score; };                   // en fractions de l'image, x et y au centre
+    std::vector<Face> faces (const juce::uint8* bgr, int w, int h, int stride);
+    static constexpr int maskW = 160, maskH = 90;
+    bool mask (const juce::uint8* bgr, int w, int h, int stride, std::vector<juce::uint8>& out);      // le sujet en blanc
 
 private:
     struct Impl;

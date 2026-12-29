@@ -178,7 +178,17 @@ void Engine::film (Clip& c, const Shot& s, Dice& dice) const
     else             { c.move = x < 0.45f ? mvIn : (x < 0.75f ? mvOut : (x < 0.9f ? mvAcross : mvPunch)); c.moveAmount = dice.range (0.4f, 0.85f); }
     c.speed = 1;
     c.reverse = false;
-    juce::ignoreUnused (s);
+    aim (c, s, dice);
+}
+
+void Engine::aim (Clip& c, const Shot& s, Dice& dice) const
+{
+    if (! s.photo) c.aimX = c.aimY = 0;
+    if (! project.aimSubject || ! s.studied || s.focusW <= 0) return;
+    float x = s.focusX, y = s.focusY + (s.faces ? 0.12f : 0.0f);         // un visage se pose un peu au-dessus du milieu
+    if (s.photo && project.wholePhotos && s.aspect < 1.25f) x *= s.aspect / (16.0f / 9.0f);      // photo en hauteur posee sur son fond flou
+    c.aimX = juce::jlimit (-1.0f, 1.0f, x * 2.4f + dice.range (-0.1f, 0.1f));
+    c.aimY = juce::jlimit (-1.0f, 1.0f, y * 2.4f + dice.range (-0.1f, 0.1f));
 }
 
 void Engine::place (Clip& c, int shotId, Dice& dice) const
@@ -194,6 +204,12 @@ void Engine::place (Clip& c, int shotId, Dice& dice) const
     if (c.speed * (float) len > (float) s->length) c.speed = juce::jmax (0.35f, (float) s->length / (float) juce::jmax (1, len));
     const int need = juce::jmin (s->length, (int) std::ceil (len * c.speed) + 1);
     c.offset = dice.i (juce::jmax (1, s->length - need + 1));
+    aim (c, *s, dice);
+    if (project.bestMoment && s->studied && s->best > 0 && s->length > need && dice.chance (0.92f - 0.5f * project.style.knobs[kRandom]))
+    {   // le moment fort arrive juste apres la coupe
+        const int wanted = s->best - (int) (need * dice.range (0.15f, 0.45f));
+        c.offset = juce::jlimit (0, juce::jmax (0, s->length - need), wanted);
+    }
 }
 
 Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0, int f1) const
@@ -378,6 +394,68 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
     return out;
 }
 
+int Engine::passageFor (int kind, const Clip& before, const Clip& now, int type, Dice& dice) const
+{
+    const Shot none;
+    const auto *pa = bank.shot (before.shot), *pb = bank.shot (now.shot);
+    const auto &a = pa ? *pa : none, &b = pb ? *pb : none;
+    const float force = project.blockAt (toSeconds (now.f0) + 0.02) >= 0 ? project.blocks[(size_t) project.blockAt (toSeconds (now.f0) + 0.02)].intensity : 0.5f;
+    const float side = juce::jlimit (0.0f, 1.0f, (std::abs (a.dirX) - 0.002f) * 120), gapOfLight = std::abs (a.light - b.light);
+    const bool calm = type == bBreak || type == bIntro || type == bEnd || type == bBridge, onKick = project.kickAt (toSeconds (now.f0) + 0.03) > 0.5f, centred = b.focusW > 0 && std::abs (b.focusX) < 0.35f;
+    std::vector<std::pair<int, float>> choice;
+    switch (kind)
+    {
+        case pkFade:   choice = { { trFade, 1.0f }, { trLuma, 0.3f + 2.2f * gapOfLight }, { trBlur, calm ? 0.9f : 0.4f } }; break;
+        case pkLight:  choice = { { trFlash, onKick ? 1.4f : 0.7f }, { trBurn, 0.2f + 1.6f * juce::jmax (0.0f, juce::jmax (a.light, b.light) - 0.3f) }, { trRed, 0.15f + 1.5f * juce::jmax (0.0f, juce::jmax (a.warmth, b.warmth)) + 0.3f * force }, { trSweep, 0.25f + side } }; break;
+        case pkBlack:  choice = { { trBlack, 1.0f }, { trIris, centred ? 0.7f : 0.15f }, { trBlink, b.faces || a.faces ? 0.9f : 0.3f } }; break;
+        case pkMove:   choice = { { trSlide, 0.4f }, { trPush, 0.4f + 2.0f * side }, { trZoom, centred ? 0.9f : 0.4f }, { trSpin, 0.1f + 0.5f * force }, { trWipe, calm ? 0.7f : 0.25f }, { trBlinds, 0.25f }, { trShake, onKick ? 0.3f + force : 0.1f } }; break;
+        case pkSignal: choice = { { trGlitch, 0.6f + force }, { trPixels, 0.4f }, { trTear, 0.2f + 0.5f * force }, { trSnow, 0.4f }, { trMelt, calm ? 0.9f : 0.3f } }; break;
+        default: return trCut;
+    }
+    float sum = 0;
+    for (auto& c : choice) { if (c.first == before.transition) c.second *= 0.4f; sum += c.second; }      // on varie
+    float x = dice.f() * sum;
+    for (auto& c : choice) if ((x -= c.second) <= 0) return c.first;
+    return choice.front().first;
+}
+
+void Engine::chooseTransition (std::vector<Clip>& clips, int i, Dice& dice) const
+{
+    auto& c = clips[(size_t) i];
+    const int bi = project.blockAt (toSeconds (c.f0) + 0.02);
+    const int type = bi >= 0 ? project.blocks[(size_t) bi].type : (int) bVerse;
+    const auto& r = project.style.recipes[type];
+    const bool calm = type == bBreak || type == bIntro || type == bEnd || type == bBridge;
+    const int len = c.length(), before = i > 0 ? clips[(size_t) i - 1].length() : 0;
+    float sum = 0;
+    for (auto w : r.weights) sum += w;
+    float x = dice.f() * juce::jmax (0.001f, sum);
+    int kind = pkCut;
+    for (int k = 0; k < numKinds; ++k) if ((x -= r.weights[k]) <= 0) { kind = k; break; }
+    c.transition = i > 0 ? passageFor (kind, clips[(size_t) i - 1], c, type, dice) : (int) trCut;
+    const int room = juce::jmin (len / 2, before / 2 + 1);
+    switch (c.transition)
+    {
+        case trCut:   c.transitionFrames = 0; break;
+        case trFade: case trLuma: case trBlur: c.transitionFrames = juce::jmin (room, dice.i (calm ? 38 : 14) + (calm ? 12 : 6)); break;
+        case trFlash: case trRed: case trShake: c.transitionFrames = juce::jmin (len, 4 + dice.i (4)); break;
+        case trMelt:  c.transitionFrames = juce::jmin (room, 12 + dice.i (calm ? 24 : 10)); break;
+        case trSlide: c.transitionFrames = juce::jmin (room, 4 + dice.i (5)); break;
+        case trPush: case trGlitch: case trSnow: case trTear: c.transitionFrames = juce::jmin (room, 6 + dice.i (6)); break;
+        default:      c.transitionFrames = juce::jmin (room, (calm ? 12 : 7) + dice.i (calm ? 16 : 7)); break;
+    }
+}
+
+void Engine::redoPassage (Version& v, int i, juce::int64 seed) const
+{
+    if (! juce::isPositiveAndBelow (i, (int) v.clips.size())) return;
+    Dice dice (seed);
+    chooseTransition (v.clips, i, dice);
+    auto& c = v.clips[(size_t) i];
+    c.passageByHand = false;
+    if (i == 0 || c.transitionFrames < 2) { c.transition = trCut; c.transitionFrames = 0; }
+}
+
 void Engine::dress (std::vector<Clip>& clips, int first, int last, const float* knobs, const Pool& p, Dice& dice) const
 {
     for (int i = first; i < last; ++i)
@@ -385,24 +463,10 @@ void Engine::dress (std::vector<Clip>& clips, int first, int last, const float* 
         auto& c = clips[(size_t) i];
         const int bi = project.blockAt (toSeconds (c.f0) + 0.02);
         const int type = bi >= 0 ? project.blocks[(size_t) bi].type : (int) bVerse;
-        const auto& r = project.style.recipes[type];
         const bool calm = type == bBreak || type == bIntro || type == bEnd || type == bBridge;
-        float sum = 0;
-        for (auto w : r.weights) sum += w;
-        float x = dice.f() * juce::jmax (0.001f, sum);
-        c.transition = trCut;
-        for (int k = 0; k < numTransitions; ++k) if ((x -= r.weights[k]) <= 0) { c.transition = k; break; }
-        const int len = c.length(), before = i > 0 ? clips[(size_t) i - 1].length() : 0;
-        const int room = juce::jmin (len / 2, before / 2 + 1);
-        switch (c.transition)
-        {
-            case trFade:  c.transitionFrames = juce::jmin (room, dice.i (calm ? 38 : 14) + (calm ? 12 : 6)); break;
-            case trFlash: c.transitionFrames = juce::jmin (len, 4 + dice.i (4)); break;
-            case trBlack: c.transitionFrames = juce::jmin (room, 8 + dice.i (14)); break;
-            case trSlide: c.transitionFrames = juce::jmin (room, 4 + dice.i (5)); break;
-            default:      c.transitionFrames = 0; break;
-        }
-        if (i == 0 || c.transitionFrames < 2) { c.transition = trCut; c.transitionFrames = 0; }
+        const int len = c.length();
+        if (! c.passageByHand) chooseTransition (clips, i, dice);
+        if (i == 0 || c.transitionFrames < 2) { c.transition = trCut; c.transitionFrames = 0; c.passageByHand = false; }
 
         c.overlay = ovNone;
         c.overlayShot = -1;
@@ -416,7 +480,7 @@ void Engine::dress (std::vector<Clip>& clips, int first, int last, const float* 
                 c.overlayShot = o->id;
                 const float w = dice.f();
                 // une image claire se pose en lumiere, une sombre en ombre
-                c.overlay = w < 0.18f ? ovInset : (o->light > 0.5f && mine && mine->light > 0.35f ? ovMultiply : ovScreen);
+                c.overlay = w < 0.15f ? ovInset : w < 0.21f ? ovHalf : (w < 0.27f && ! calm) ? ovDifference : w < 0.36f ? ovBlend : (o->light > 0.5f && mine && mine->light > 0.35f ? ovMultiply : ovScreen);
                 c.overlayAmount = c.overlay == ovInset ? dice.range (0.3f, 0.42f) : dice.range (0.35f, 0.75f);
                 c.overlayOffset = o->photo ? 0 : dice.i (juce::jmax (1, o->length - len));
                 break;
@@ -439,7 +503,7 @@ void Engine::rerollClip (Version& v, int index, juce::int64 seed, bool avoidCurr
     const auto* b = index + 1 < (int) v.clips.size() ? bank.shot (v.clips[(size_t) index + 1].shot) : nullptr;
     auto s = scores (p, c.f0, c.f1, li >= 0 ? project.lines[(size_t) li].clean() : juce::String(), a, b, mem, project.style.knobs);
     if (avoidCurrent) for (size_t i = 0; i < s.size(); ++i) if (p.shots[i]->id == c.shot) s[i] -= 50.0f;
-    c.mirror = false; c.zoom = 1; c.speed = 1;
+    c.mirror = false; c.zoom = 1; c.speed = 1; c.freeze = false; c.touch = {};       // la retouche valait pour l'ancienne image
     place (c, pick (p, s, juce::jmax (0.35f, project.style.knobs[kRandom]), dice), dice);
     c.why = li >= 0 ? tr ("pour la phrase « ") + project.lines[(size_t) li].clean() + tr (" »") : tr ("nouveau tirage");
     dress (v.clips, index, index + 1, project.style.knobs, p, dice);
@@ -527,6 +591,9 @@ juce::String Engine::check (const Bank& bank, const Project& p, const Version& v
     for (auto& u : uses) most = juce::jmax (most, u.second);
     if (most > 4) watch.add ("Un plan revient " + juce::String (most) + tr (" fois : ajoute des images, ou baisse Retours"));
     else if (! uses.empty()) good.add (tr ("Pas de plan trop répété"));
+    int cutouts = 0;
+    for (auto& c : v.clips) if (c.touch.cutout != cuNone) if (const auto* q = bank.shot (c.shot); q && ! q->photo) cutouts += c.length();
+    if (cutouts > 10 * fps) watch.add (tr ("Détourage sur ") + juce::String (cutouts / fps) + tr (" s de vidéo : le rendu sera plus long"));
     juce::ignoreUnused (blacks, timed);
     return juce::String (v.clips.size()) + " plans, " + juce::String (uses.size()) + tr (" images différentes, ") + juce::String (videos.size()) + tr (" fichiers");
 }

@@ -118,6 +118,7 @@ public:
     int idealHeight() const;
     void refresh();
     std::function<void()> onSelect;
+    std::function<void (int)> onPassage;          // clic entre deux plans
 private:
     struct Row { int lane, y, h; };
     void timerCallback() override;
@@ -146,9 +147,21 @@ public:
     void paint (juce::Graphics&) override;
     bool withEffects = true;
     juce::String empty;
+    // cadrage a la souris : glisser deplace l'image, la molette zoome
+    bool handles = false;
+    std::function<void (float, float, bool)> onMove;      // en fractions de l'image, debut du geste
+    std::function<void()> onMoved;
+    std::function<void (float)> onZoom;
+    void mouseDown (const juce::MouseEvent& e) override { from = e.position; first = true; }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! handles || ! onMove || (first && e.getDistanceFromDragStart() < 3)) return; onMove ((e.position.x - from.x) / (float) getWidth(), (e.position.y - from.y) / (float) getHeight(), first); first = false; from = e.position; }
+    void mouseUp (const juce::MouseEvent&) override { if (handles && ! first && onMoved) onMoved(); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { if (handles && onZoom) onZoom (w.deltaY); }
+    void mouseMove (const juce::MouseEvent&) override { setMouseCursor (handles ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor); }
 private:
     App& app;
-    int last = -1;
+    juce::Point<float> from;
+    bool first = true;
+    int last = -1, masks = 0;
     Frame frame;
     juce::Image image;
 };

@@ -41,10 +41,24 @@ Le texte :
 
 Les photos bougent toutes seules : zoom lent ou glissement dans les blocs calmes, secousses sur le kick et rafales de photos dans les blocs forts.
 
+Retoucher un plan : bouton « Retoucher ce plan », ou touche E. Un plan retouché se verrouille tout seul.
+- Cadre : zoom, position, inclinaison, miroir. Tu peux aussi glisser l'image dans l'aperçu et zoomer à la molette. « Serrer sur le sujet » cadre le visage. « Stabiliser » enlève les tremblements.
+- Temps : départ, vitesse, marche arrière, arrêt sur image. « Plus court » et « Plus long » déplacent la coupe d'un demi-temps. « Moment fort » démarre là où il se passe quelque chose.
+- Couleur : neuf réglages, et « Correction auto ». Double-clic sur un réglage : retour à zéro.
+- Dessus : une autre image posée sur le plan, de six façons.
+- Sujet : détache la personne ou l'objet de son fond. Marche bien quand le sujet est net. Sur une vidéo, le contour peut bouger et le rendu est plus long.
+- Passage : comment on arrive sur ce plan. Raccourci : clique entre deux plans dans la frise. « Automatique » laisse choisir le programme.
+- Effets : des effets rien que pour ce plan.
+- « Copier », puis « Coller » sur un plan, une famille, un bloc ou tout le clip. « Remettre à zéro » efface la retouche.
+
 
 4. STYLE
-Six styles d'origine. Tout se modifie : durée des plans, moment des coupes, passages, énergie voulue pour chaque type de bloc.
-- Les effets se règlent en direct. Chacun est fixe, suit le kick, ou suit l'intensité.
+Dix styles d'origine. Tout se modifie : durée des plans, moment des coupes, passages, énergie voulue pour chaque type de bloc.
+- « Ajouter un effet » ouvre le catalogue : cinquante effets essayés sur ton image. Survole pour les voir bouger.
+- Chaque effet est fixe, ou suit le kick, les basses, les aigus ou l'intensité. Le bouton « ... » ouvre ses autres réglages, sa place dans l'ordre et l'interrupteur.
+- Les passages sont dosés par sortes : coupe, fondu, flash, noir, mouvement, signal. Le programme choisit ensuite lequel d'après les deux images.
+- Outils automatiques : viser le sujet, moment fort, stabiliser, correction auto, et « Couleurs d'une image » pour donner au clip l'ambiance d'une photo que tu aimes.
+- Stroboscope : cet effet peut gêner les personnes sensibles aux flashs. Il n'est jamais tiré au hasard.
 - « Ce bloc » donne à un seul bloc ses propres effets.
 - « Enregistrer sous » garde ton style pour tous tes projets. « Style au hasard » mélange tout.
 - « Photos en hauteur entières » : allumé, la photo est montrée en entier sur elle-même floutée. Éteint, elle remplit l'écran et la caméra la parcourt.

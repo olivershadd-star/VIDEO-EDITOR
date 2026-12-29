@@ -75,6 +75,15 @@ public:
     void throwClip (int clip);
     void replaceClip (int clip, int shot);
     int clipAt (double t) const;
+    // Retouche d'un plan. "start" : retenir l'etat d'avant (une fois par geste)
+    void editClip (int clip, const std::function<void (Clip&)>&, bool start = true, bool finished = true);
+    void moveCut (int clip, int halfBeats);          // avance ou recule la fin de ce plan
+    void copyTouch (int clip);
+    bool hasCopy() const { return copied != nullptr; }
+    enum PasteOn { onClip, onFamily, onBlock, onAll };
+    int pasteTouch (int clip, PasteOn);
+    bool setModelPhoto (const juce::File&);      // le clip prend les couleurs de cette image
+    void catalogue (double t, int id, Frame&);     // cette image avec un seul effet, en petit
     bool canDraw() const { return project.duration > 1 && std::any_of (bank.shots.begin(), bank.shots.end(), [this] (auto& s) { return bank.usable (s); }); }
     void preview (double t, Frame&, bool text = true, bool effects = true, int w = proxyW, int h = proxyH);
 
@@ -100,5 +109,10 @@ private:
     int sinceSafety = 0;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
     std::vector<std::thread> helpers;
+    std::unique_ptr<Clip> copied;
+    void studyOldShots();                        // releves de la 0.2 sur les plans deja importes
+    std::shared_ptr<std::atomic<bool>> closing = std::make_shared<std::atomic<bool>> (false);
+    Compositor sampler;
+    const Frame* held_ (const Compositor::Ask&);
 };
 }

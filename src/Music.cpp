@@ -2,6 +2,38 @@
 
 namespace pf
 {
+void measureBands (const juce::AudioBuffer<float>& a, double rate, Project& p)
+{
+    p.bass.clear(); p.treble.clear();
+    const int n = a.getNumSamples(), cell = (int) (rate / fps);
+    if (n < cell || a.getNumChannels() < 1) return;
+    for (auto* out : { &p.bass, &p.treble })
+    {
+        juce::IIRFilter f, g;
+        const auto k = out == &p.bass ? juce::IIRCoefficients::makeLowPass (rate, 140) : juce::IIRCoefficients::makeHighPass (rate, 5000);
+        f.setCoefficients (k); g.setCoefficients (k);
+        std::vector<float> chunk ((size_t) cell);
+        for (int i = 0; i + cell <= n; i += cell)
+        {
+            for (int j = 0; j < cell; ++j) { float s = 0; for (int c = 0; c < a.getNumChannels(); ++c) s += a.getSample (c, i + j); chunk[(size_t) j] = s / (float) a.getNumChannels(); }
+            f.processSamples (chunk.data(), cell); g.processSamples (chunk.data(), cell);
+            double e = 0;
+            for (auto v : chunk) e += v * v;
+            out->push_back ((float) std::sqrt (e / cell));
+        }
+        auto order = *out;
+        std::sort (order.begin(), order.end());
+        const float top = juce::jmax (1.0e-5f, order[order.size() * 97 / 100]), floor = order[order.size() / 10];
+        float held = 0;
+        for (auto& v : *out)
+        {   // monte tout de suite, redescend en douceur
+            const float x = juce::jlimit (0.0f, 1.0f, (v - floor) / juce::jmax (top * 0.2f, top - floor));
+            held = juce::jmax (x, held * 0.72f);
+            v = held;
+        }
+    }
+}
+
 bool readAudio (const juce::File& file, juce::AudioBuffer<float>& out, juce::String& error)
 {
     Proc p;
@@ -178,6 +210,7 @@ void analyseMusic (const juce::AudioBuffer<float>& a, double sampleRate, Project
 {
     juce::ignoreUnused (sampleRate);
     p.duration = a.getNumSamples() / 44100.0;
+    measureBands (a, 44100, p);
     p.wave.clear();
     const int cell = 44100 / 50;
     for (int i = 0; i + cell <= a.getNumSamples(); i += cell)

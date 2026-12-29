@@ -1,5 +1,5 @@
 #pragma once
-#include "Ai.h"
+#include "Study.h"
 #include "Proc.h"
 
 namespace pf
@@ -81,6 +81,9 @@ public:
     struct Hit { int shot; float score; };
     std::vector<Hit> search (const juce::String& phrase, int family = -1, int maximum = 400) const;
     Ai& ai;
+    const std::vector<juce::Point<float>>& steady (const Shot&) const;     // de combien deplacer chaque image du plan pour qu'il ne tremble plus
+    std::shared_ptr<Cutter> cutter { std::make_shared<Cutter> (*this) };
+    int study (const std::vector<Shot>&);                        // reprend les releves faits en arriere-plan
 
 private:
     int nextVideo = 1, nextShot = 1, nextFamily = 1;
@@ -88,6 +91,7 @@ private:
     std::map<int, juce::Image> thumbs;
     struct Reader { std::unique_ptr<juce::FileInputStream> in; std::vector<juce::int64> at; };
     mutable std::map<int, Reader> readers;
+    mutable std::map<int, std::vector<juce::Point<float>>> paths;
     void rebuildIndex();
     void sortByLook (std::vector<Shot*>&);
 };

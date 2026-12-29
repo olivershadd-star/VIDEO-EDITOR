@@ -1,4 +1,6 @@
 // Essais automatiques de Picture Forge : fausses videos, faux morceau, import, montage, rendu, ecrans.
+#include "Pixels.h"
+#include "Tools.h"
 #include "../src/Pages.h"
 #include <iostream>
 
@@ -295,6 +297,38 @@ static void testRender (App& app, const juce::File& out)
     }
 }
 
+template <class T, class F> static T* find (juce::Component& c, F&& ok)
+{
+    for (auto* k : c.getChildren())
+    {
+        if (auto* t = dynamic_cast<T*> (k)) if (ok (*t)) return t;
+        if (auto* d = find<T> (*k, ok)) return d;
+    }
+    return nullptr;
+}
+// rien ne doit deborder, aucun bouton ne doit etre trop etroit
+static void checkLayout (juce::Component& root, const juce::String& where)
+{
+    // rien ne doit deborder
+    std::function<void (juce::Component&)> look = [&] (juce::Component& c)
+    {
+        for (auto* k : c.getChildren())
+        {
+            if (! k->isVisible()) continue;
+            if (dynamic_cast<juce::Viewport*> (&c) == nullptr && dynamic_cast<juce::Viewport*> (c.getParentComponent()) == nullptr && k->getWidth() > 0)
+                CHECK (c.getLocalBounds().expanded (1).contains (k->getBounds()), where << " : " << k->getName() << " " << k->getBounds().toString() << " dans " << c.getLocalBounds().toString());
+            if (auto* b = dynamic_cast<juce::TextButton*> (k); b && ! b->getButtonText().contains ("\n"))
+            {
+                const float need = juce::GlyphArrangement::getStringWidth (Pal::sans (12.5f), b->getButtonText());
+                const int linesOk = b->getHeight() >= 34 ? 2 : 1;
+                CHECK (need * .8f <= (b->getWidth() - 10) * linesOk, where << " bouton trop etroit : " << b->getButtonText() << " " << b->getWidth());
+            }
+            if (dynamic_cast<juce::TextEditor*> (k) == nullptr && dynamic_cast<juce::ListBox*> (k) == nullptr && dynamic_cast<juce::ComboBox*> (k) == nullptr) look (*k);
+        }
+    };
+    look (root);
+}
+
 static void snapshots (App& app, const juce::File& out)
 {
     log ("- ecrans");
@@ -313,25 +347,188 @@ static void snapshots (App& app, const juce::File& out)
             f.deleteFile();
             juce::FileOutputStream s (f);
             juce::PNGImageFormat().writeImageToStream (im, s);
-            // rien ne doit deborder
-            std::function<void (juce::Component&)> look = [&] (juce::Component& c)
+            checkLayout (v.page (i), "ecran " + juce::String (i + 1) + " " + juce::String (size.x) + "x" + juce::String (size.y));
+            if (i != 2 && i != 3) continue;
+            // la retouche, onglet par onglet, et le catalogue
+            const juce::String tail (size.x > 1400 ? "-large" : (size.y > 900 ? "-haut" : ""));
+            auto save = [&] (const juce::String& name) { const auto g = out.getChildFile (name + tail + ".png"); g.deleteFile(); juce::FileOutputStream z (g); juce::PNGImageFormat().writeImageToStream (v.createComponentSnapshot (v.getLocalBounds(), true, 1.0f), z); };
+            auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+            if (i == 2)
             {
-                for (auto* k : c.getChildren())
+                auto* on = find<juce::TextButton> (v, [] (auto& q) { return q.getButtonText() == "RETOUCHER CE PLAN"; });
+                CHECK (on != nullptr, "");
+                on->onClick();
+                auto* p = find<TouchPanel> (v, [] (auto&) { return true; });
+                CHECK (p != nullptr && p->isVisible(), "");
+                for (int t = 0; t < TouchPanel::numTabs; ++t)
                 {
-                    if (! k->isVisible()) continue;
-                    if (dynamic_cast<juce::Viewport*> (&c) == nullptr && dynamic_cast<juce::Viewport*> (c.getParentComponent()) == nullptr && k->getWidth() > 0)
-                        CHECK (c.getLocalBounds().expanded (1).contains (k->getBounds()), "ecran " << i + 1 << " " << size.x << "x" << size.y << " : " << k->getName() << " " << k->getBounds().toString() << " dans " << c.getLocalBounds().toString());
-                    if (auto* b = dynamic_cast<juce::TextButton*> (k); b && ! b->getButtonText().contains ("\n"))
-                    {
-                        const float need = juce::GlyphArrangement::getStringWidth (Pal::sans (12.5f), b->getButtonText());
-                        const int linesOk = b->getHeight() >= 34 ? 2 : 1;
-                        CHECK (need * .8f <= (b->getWidth() - 10) * linesOk, "bouton trop etroit : " << b->getButtonText() << " " << b->getWidth());
-                    }
-                    if (dynamic_cast<juce::TextEditor*> (k) == nullptr && dynamic_cast<juce::ListBox*> (k) == nullptr && dynamic_cast<juce::ComboBox*> (k) == nullptr) look (*k);
+                    p->openTab (t);
+                    if (t == TouchPanel::subjectTab) { app.editClip (app.clipAt (app.player.position()), [&] (Clip& c) { c.touch.cutout = cuFill; for (auto& q : app.bank.shots) if (q.id != c.shot && app.bank.usable (q)) c.overlayShot = q.id; }); pump (1200); }
+                    if (t == TouchPanel::fxTab) { app.editClip (app.clipAt (app.player.position()), [] (Clip& c) { c.touch.cutout = cuNone; c.ownFx = true; c.fx = { { fxDuo, .8f, 0 }, { fxSplit, .5f, 1 }, { fxGrain, .3f, 0 } }; }); pump (100); if (auto* m = find<juce::TextButton> (*p, [] (auto& q) { return q.getButtonText() == "..."; })) { m->onClick(); pump (60); } }
+                    v.refresh();
+                    save ("retouche-" + juce::String (t + 1));
+                    checkLayout (v.page (i), "retouche " + juce::String (t + 1) + tail);
                 }
-            };
-            look (*v.getChildComponent (i));
+                app.undo(); app.undo();
+                if (auto* off = find<juce::TextButton> (v, [] (auto& q) { return q.getButtonText() == "LE TIRAGE"; })) off->onClick();
+            }
+            else
+            {
+                auto* add = find<juce::TextButton> (v.page (i), [] (auto& q) { return q.getButtonText() == "+ Ajouter un effet"; });
+                CHECK (add != nullptr, "");
+                add->onClick();
+                pump (900);
+                save ("catalogue");
+                checkLayout (v.page (i), "catalogue" + tail);
+                if (auto* c = find<FxCatalogue> (v, [] (auto&) { return true; })) c->close();
+            }
         }
+}
+
+static double apart (const Frame& a, const Frame& b)
+{
+    if (a.w != b.w || a.h != b.h) return 999;
+    double d = 0;
+    for (size_t i = 0; i < a.px.size(); ++i) d += std::abs ((int) a.px[i] - (int) b.px[i]);
+    return d / (double) juce::jmax ((size_t) 1, a.px.size());
+}
+
+static void testTools (App& app, const juce::File& out)
+{
+    log ("- outils d'edition");
+    auto& p = app.project;
+    Frame A, B;
+    app.bank.frame (app.bank.shots[0].video, app.bank.shots[0].middle(), A);
+    app.bank.frame (app.bank.shots[1].video, app.bank.shots[1].middle(), B);
+    // un effet a zero ne touche a rien ; en grand et en petit, il donne la meme chose
+    Frame big;
+    enlarged (A, 1280, 720, big);
+    double worst = 0; juce::String who;
+    for (int id = fxDuo; id < numFx; ++id)
+    {
+        const Fx x { id, 0 };
+        auto f = A;
+        applyEffect (f, id, 0, fxA (x), fxB (x), { 2, 50, 0 });
+        CHECK (apart (f, A) == 0, fxName (id));
+        for (float a : { 0.0f, 1.0f }) for (float b : { 0.0f, 1.0f }) for (float k : { .3f, 1.0f }) { f = A; applyEffect (f, id, k, a, b, { 2.4, 60, .5f }); CHECK (f.w == A.w && f.px.size() == A.px.size(), fxName (id)); }
+        if (id == fxNight || id == fxScratch || id == fxSnow || id == fxDither || id == fxDots || id == fxBroken) continue;      // faits de points tires au sort
+        auto g = big; f = A;
+        applyEffect (f, id, .8f, fxA (x), fxB (x), { 2, 50, 0 }); applyEffect (g, id, .8f, fxA (x), fxB (x), { 2, 50, 0 });
+        const double d = apart (f, shrunk (g, A.w, A.h));
+        if (d > worst) { worst = d; who = fxName (id); }
+        CHECK (d < 22, fxName (id) << " : l'apercu et le rendu different de " << d);
+    }
+    log ("  " + juce::String (numFx) + " effets ; plus gros ecart entre petit et grand : " + who + " " + juce::String (worst, 1));
+    // un passage part de l'ancienne image et arrive sur la nouvelle
+    for (int k = 1; k < numTransitions; ++k)
+    {
+        if (k == trFlash || k == trRed || k == trBlack || k == trShake) continue;
+        auto f = B, g = B, h = B;
+        applyPassage (k, .001f, A, f, 1, 40, { 2, 50, 0 }); applyPassage (k, .999f, A, g, 1, 40, { 2, 50, 0 }); applyPassage (k, .5f, A, h, -1, 41, { 2, 50, 0 });
+        CHECK (apart (f, A) < 6, transitionName (k) << " depart " << apart (f, A)); CHECK (apart (g, B) < 6, transitionName (k) << " arrivee " << apart (g, B));
+        CHECK (apart (h, A) > 2 && apart (h, B) > 2, transitionName (k) << " milieu");
+    }
+    // deplacement mesure, puis stabilisation
+    for (auto d : { juce::Point<int> (5, 0), juce::Point<int> (-7, 4), juce::Point<int> (0, -6) })
+    {
+        Frame u, v; u.size (400, 225); v.size (400, 225);
+        for (int y = 0; y < 225; ++y) for (int x = 0; x < 400; ++x) for (int c = 0; c < 3; ++c) { u.row (y)[x * 3 + c] = A.row (y + 20)[(x + 40) * 3 + c]; v.row (y)[x * 3 + c] = A.row (y + 20 - d.y)[(x + 40 - d.x) * 3 + c]; }
+        const auto m = globalMove (u, v);
+        log ("  deplacement " + d.toString() + " mesure " + juce::String (m.x * 400, 1) + ", " + juce::String (m.y * 400, 1));
+    }
+    // retouche : neutre = image intacte ; chaque reglage change quelque chose
+    p.current = 0;
+    auto& clips = p.versions[0].clips;
+    int c = -1;
+    for (int i = 1; i < (int) clips.size(); ++i) if (const auto* s = app.bank.shot (clips[(size_t) i].shot); s && ! s->photo && clips[(size_t) i].length() > 14) { c = i; break; }
+    CHECK (c > 0, "");
+    if (c < 0) return;
+    const auto before = clips[(size_t) c];
+    clips[(size_t) c].transition = trCut; clips[(size_t) c].transitionFrames = 0;
+    const double t = toSeconds (clips[(size_t) c].f0 + 8) + .005;
+    p.style.fx.clear(); for (auto& b : p.blocks) b.ownFx = false;
+    Frame plain, f;
+    app.preview (t, plain, false);
+    const std::vector<std::pair<const char*, std::function<void (Clip&)>>> moves {
+        { "zoom", [] (Clip& q) { q.touch.zoom = .4f; } }, { "x", [] (Clip& q) { q.touch.x = .8f; } }, { "y", [] (Clip& q) { q.touch.y = -.8f; } }, { "angle", [] (Clip& q) { q.touch.angle = .4f; } }, { "lumiere", [] (Clip& q) { q.touch.light = .5f; } },
+        { "contraste", [] (Clip& q) { q.touch.contrast = .7f; } }, { "ombres", [] (Clip& q) { q.touch.shadows = 1; } }, { "clairs", [] (Clip& q) { q.touch.highlights = -1; } }, { "saturation", [] (Clip& q) { q.touch.saturation = -1; } }, { "chaleur", [] (Clip& q) { q.touch.warmth = 1; } },
+        { "teinte", [] (Clip& q) { q.touch.tint = -1; } }, { "nettete", [] (Clip& q) { q.touch.sharp = 1; } }, { "flou", [] (Clip& q) { q.touch.blur = 1; } }, { "miroir", [] (Clip& q) { q.touch.flip = true; } }, { "stable", [] (Clip& q) { q.touch.steady = true; } },
+        { "arret", [] (Clip& q) { q.freeze = true; q.offset += 9; } }, { "effets", [] (Clip& q) { q.ownFx = true; q.fx = { { fxEdges, 1, 0 } }; } } };
+    for (auto& m : moves)
+    {
+        const auto keep = clips[(size_t) c];
+        m.second (clips[(size_t) c]);
+        app.preview (t, f, false);
+        CHECK (apart (f, plain) > .15, m.first << " " << apart (f, plain));
+        clips[(size_t) c] = keep;
+    }
+    app.preview (t, f, false);
+    CHECK (apart (f, plain) == 0, "remis a zero, le plan redevient comme avant");
+    for (int o = 1; o < numOverlays; ++o) { const auto keep = clips[(size_t) c]; auto& q = clips[(size_t) c]; q.overlay = o; q.overlayShot = app.bank.shots[0].id == q.shot ? app.bank.shots[1].id : app.bank.shots[0].id; q.overlayAmount = .6f; app.preview (t, f, false); CHECK (apart (f, plain) > .5, overlayName (o)); clips[(size_t) c] = keep; }
+    // couleurs d'une image modele
+    p.modelPhoto = "essai"; p.modelAmount = 1; p.modelMean[0] = .2f; p.modelMean[1] = .1f; p.modelMean[2] = -.1f; p.modelDev[0] = .1f; p.modelDev[1] = p.modelDev[2] = .03f;
+    for (auto& s : app.bank.shots) CHECK (s.studied || s.status == Status::rejected, "tout plan importe doit etre etudie");
+    app.preview (t, f, false);
+    Shot look; studyColours (f, look);
+    log ("  couleurs du modele : lumiere " + juce::String (look.mean[0], 2) + " pour 0.20, bleu " + juce::String (look.mean[1], 2) + " pour 0.10");
+    CHECK (std::abs (look.mean[0] - .2f) < .09f, look.mean[0]);
+    p.modelPhoto.clear();
+    // gestes : retoucher verrouille, copier-coller, deplacer une coupe, annuler
+    clips[(size_t) c] = before;
+    const auto count = clips.size();
+    app.editClip (c, [] (Clip& q) { q.touch.zoom = .3f; q.touch.warmth = -.5f; });
+    CHECK (p.versions[0].clips[(size_t) c].locked, "");
+    app.copyTouch (c);
+    const int pasted = app.pasteTouch (c, App::onBlock);
+    CHECK (pasted >= 1, pasted);
+    CHECK (app.pasteTouch (c, App::onAll) == (int) count, "");
+    app.moveCut (c, 1); covers (p.versions[0], p.totalFrames()); app.moveCut (c, -1); app.moveCut (c, -1); covers (p.versions[0], p.totalFrames());
+    for (int i = 0; i < 6; ++i) app.undo();
+    CHECK (app.project.versions[0].clips[(size_t) c].touch == before.touch, "annuler une retouche");
+    // tout empiler, enregistrer, relire, rendre : le clip doit ressembler a l'apercu
+    auto& q = app.project.versions[0].clips[(size_t) c];
+    q.touch.zoom = .3f; q.touch.angle = .1f; q.touch.steady = true; q.touch.warmth = .4f; q.touch.sharp = .3f; q.touch.cutout = app.ai.cuts() ? cuBlur : cuNone; q.locked = true;
+    q.ownFx = true; q.fx = { { fxDuo, .5f, 0 }, { fxGlow, .4f, 2 }, { fxTrails, .4f, 0, 1 }, { fxVignette, .5f, 0 } };
+    app.project.versions[0].clips[(size_t) c + 1].transition = trZoom; app.project.versions[0].clips[(size_t) c + 1].transitionFrames = 10; app.project.versions[0].clips[(size_t) c + 1].passageByHand = true;
+    app.project.autoColour = .6f; app.project.bass = std::vector<float> (2000, .4f);
+    const auto file = out.getChildFile ("outils.pforge");
+    Project again;
+    CHECK (app.project.save (file) && Project::load (file, again), "");
+    CHECK (juce::JSON::toString (again.toVar()) == juce::JSON::toString (app.project.toVar()), "tout doit revenir a l'identique");
+    RenderJob job;
+    RenderJob::Options o;
+    o.w = 960; o.h = 540; o.f0 = juce::jmax (0, q.f0 - 10); o.f1 = q.f1 + 16; o.text = false; o.out = out.getChildFile ("outils.mp4");
+    const int f0 = q.f0, f1 = q.f1;
+    CHECK (job.runNow (app.project, app.project.versions[0], app.bank, o), job.state().message);
+    app.bank.cutter->wait = true;
+    for (int k : { f0 + (f1 - f0) / 2, f1 - 2, f1 + 5 })
+    {
+        for (int i = juce::jmax (0, k - 14); i <= k; ++i) app.preview (toSeconds (i) + .005, f, false);
+        Proc r; Frame z; z.size (proxyW, proxyH);
+        CHECK (r.start ({ ff(), "-nostdin", "-loglevel", "error", "-ss", juce::String (toSeconds (k - o.f0) - .02), "-i", o.out.getFullPathName(), "-frames:v", "1", "-vf", "scale=480:270:in_color_matrix=bt709", "-f", "rawvideo", "-pix_fmt", "bgr24", "-" }, Proc::read) && r.readFully (z.px.data(), z.px.size()), "");
+        r.wait();
+        const double d = apart (f, z);
+        log ("  retouche, ecart apercu / rendu : " + juce::String (d, 1));
+        CHECK (d < 22, d);                 // une des videos d'essai est un bruit tres fin, que la petite taille lisse
+    }
+    app.bank.cutter->wait = false;
+}
+
+static void testEyes (Ai& ai, const juce::File& picture, bool person)
+{
+    Frame f; juce::String e;
+    if (! readPhoto (picture, proxyW, proxyH, f, e)) { CHECK (false, e); return; }
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    const auto faces = ai.faces (f.px.data(), f.w, f.h, f.w * 3);
+    const auto t1 = juce::Time::getMillisecondCounterHiRes();
+    std::vector<juce::uint8> m;
+    const bool cut = ai.mask (f.px.data(), f.w, f.h, f.w * 3, m);
+    int white = 0;
+    for (auto v : m) white += v > 128;
+    log ("  " + picture.getFileName() + " : " + juce::String (faces.size()) + " visage(s)" + (faces.empty() ? juce::String() : " en " + juce::String (faces[0].x, 2) + ", " + juce::String (faces[0].y, 2)) + " (" + juce::String (t1 - t0, 0) + " ms), sujet = " + juce::String (100 * white / juce::jmax (1, (int) m.size())) + " % de l'image (" + juce::String (juce::Time::getMillisecondCounterHiRes() - t1, 0) + " ms)");
+    CHECK (cut && white > 200 && white < 13500, white);
+    CHECK (faces.empty() != person, (person ? "visage manque" : "visage vu a tort"));
+    if (person && ! faces.empty()) { CHECK (faces[0].x > .33f && faces[0].x < .55f && faces[0].y > .1f && faces[0].y < .4f, faces[0].x << " " << faces[0].y); CHECK (m[(size_t) ((int) (faces[0].y * Ai::maskH) * Ai::maskW + (int) (faces[0].x * Ai::maskW))] > 128, "le visage doit faire partie du sujet"); }
 }
 
 static void testAi (Ai& ai, const juce::File& folder)
@@ -379,6 +576,9 @@ static void testAi (Ai& ai, const juce::File& folder)
             CHECK (name == x["attendu"].toString(), name << " au lieu de " << x["attendu"].toString());
         }
     }
+    CHECK (ai.seesFaces() && ai.cuts(), "visages et detourage doivent etre livres");
+    testEyes (ai, folder.getChildFile ("astronaute.png"), true);
+    testEyes (ai, folder.getChildFile ("chat.png"), false);
 }
 
 static void testPhotos (const Kit& k, const juce::File& home)
@@ -565,6 +765,99 @@ static void testLikeUser (const Kit& k, const juce::File& home)
     app.dirty = false;
 }
 
+// Empreinte d'un projet : une image toutes les 0,4 s. Sert a prouver qu'un ancien projet donne toujours la meme chose.
+static void fingerprint (const Kit& k, const juce::File& dir, bool compare)
+{
+    log (compare ? "- ancien projet, meme resultat ?" : "- empreinte");
+    setUserFolderForTests (dir.getChildFile ("Documents"));
+    App app;
+    const auto f = dir.getChildFile ("ancien.pforge"), frames = dir.getChildFile ("images.bin");
+    if (! compare)
+    {
+        for (size_t i = 0; i < 4; ++i) app.bank.add (Importer::read (k.videos[i], app.bank.newVideoId(), app.bank.folder(), app.ai, {}));
+        for (size_t i = 0; i < 4; ++i) app.bank.add (Importer::readStill (k.photos[i], app.bank.newVideoId(), app.bank.folder(), app.ai));
+        juce::AudioBuffer<float> b; juce::String e;
+        readAudio (k.music, b, e);
+        analyseMusic (b, 44100, app.project);
+        app.project.audio = k.music.getFullPathName();
+        app.project.lines = { { "les murs respirent", 8.2, 11, -1, -1 }, { "(tout noir)", 23, 25, -1, -1 } };
+        for (int i = 0; i < 6; ++i) { app.project.style = factoryStyles()[(size_t) i]; app.project.versions.push_back (Engine (app.bank, app.project).make (40 + i, i % 3)); }
+        for (int i = 0; i < 5; ++i) { app.project.blocks[(size_t) i].ownFx = true; app.project.blocks[(size_t) i].fx = factoryStyles()[(size_t) i].fx; }
+        app.project.save (f);
+    }
+    CHECK (Project::load (f, app.project), "");
+    app.bank.load();
+    frames.getParentDirectory().createDirectory();
+    juce::MemoryBlock old;
+    if (compare) frames.loadFileAsData (old); else frames.deleteFile();
+    juce::FileOutputStream out (compare ? dir.getChildFile ("poubelle.bin") : frames);
+    size_t at = 0;
+    double worst = 0, sum = 0; int n = 0;
+    for (int v = 0; v < (int) app.project.versions.size(); ++v)
+    {
+        app.project.current = v;
+        for (double t = .3; t < app.project.duration - .5; t += .4)
+        {
+            Frame q;
+            app.preview (t, q);
+            const auto s = resized (q, { 0, 0, q.w, q.h }, 96, 54);
+            if (! compare) { out.write (s.px.data(), s.px.size()); continue; }
+            double d = 0;
+            for (size_t i = 0; i < s.px.size(); ++i) d += std::abs ((int) s.px[i] - (int) static_cast<const juce::uint8*> (old.getData())[at + i]);
+            at += s.px.size(); d /= (double) s.px.size();
+            if (d > 6) log ("    version " + juce::String (v) + " a " + juce::String (t, 1) + " s : " + juce::String (d, 1));
+            worst = juce::jmax (worst, d); sum += d; ++n;
+        }
+    }
+    if (compare) { log ("  ecart moyen " + juce::String (sum / juce::jmax (1, n), 2) + ", pire " + juce::String (worst, 2) + " sur " + juce::String (n) + " images"); CHECK (n > 500, n); CHECK (sum / juce::jmax (1, n) < 1.5 && worst < 12, worst); }
+    app.dirty = false;
+}
+
+// Planches d'images : tous les effets, tous les passages, tous les detourages (pour les regarder)
+static void sheets (const juce::File& a, const juce::File& b, const juce::File& out)
+{
+    auto read = [] (const juce::File& f) { Frame q; juce::String e; readPhoto (f, proxyW, proxyH, q, e); photoCanvas (q, proxyW, proxyH, true); return resized (q, { 0, 0, q.w, q.h }, proxyW, proxyH); };
+    const auto A = read (a), B = read (b);
+    auto sheet = [&] (const juce::String& name, int n, int cols, const std::function<Frame (int, juce::String&)>& make)
+    {
+        const int w = 240, h = 135, rows = (n + cols - 1) / cols;
+        juce::Image im (juce::Image::RGB, cols * (w + 6), rows * (h + 24), true, juce::SoftwareImageType());
+        juce::Graphics g (im);
+        g.fillAll (juce::Colours::black);
+        for (int i = 0; i < n; ++i)
+        {
+            juce::String t;
+            const auto f = make (i, t);
+            const int x = i % cols * (w + 6), y = i / cols * (h + 24);
+            g.drawImage (f.toImage(), juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h));
+            g.setColour (juce::Colours::white); g.setFont (juce::FontOptions (14)); g.drawText (t, x, y + h, w, 20, juce::Justification::centred);
+        }
+        const auto file = out.getChildFile (name + ".png");
+        file.deleteFile();
+        juce::FileOutputStream s (file);
+        juce::PNGImageFormat().writeImageToStream (im, s);
+    };
+    sheet ("planche-effets", numFx - fxDuo, 6, [&] (int i, juce::String& t) { const int id = fxDuo + i; auto f = A; const Fx x { id, 0 }; applyEffect (f, id, id == fxStrobe || id == fxBars ? 1.0f : .8f, fxA (x), fxB (x), { 3.0, 75, 1 }); t = fxName (id); return f; });
+    Ai ai;
+    if (ai.loadEyes (modelFolder()))
+    {
+        std::vector<juce::uint8> m;
+        sheet ("planche-sujet", 4, 2, [&] (int i, juce::String& t)
+        {
+            const auto& S = i < 2 ? A : B; const auto& Z = i < 2 ? B : A;
+            CHECK (ai.mask (S.px.data(), S.w, S.h, S.w * 3, m), "");
+            Frame g, h; g.size (Ai::maskW, Ai::maskH);
+            for (size_t k = 0; k < m.size(); ++k) g.px[k * 3] = g.px[k * 3 + 1] = g.px[k * 3 + 2] = m[k];
+            enlarged (g, S.w, S.h, h);
+            auto f = S;
+            each (f, [&] (juce::uint8* o, int x, int y) { const float k = smooth ((h.row (y)[x * 3] / 255.0f - .28f) / .44f); const auto* q = Z.row (y) + x * 3; if (i % 2) towards (o, q[0], q[1], q[2], k); else towards (o, q[0], q[1], q[2], 1 - k); });
+            t = i % 2 ? "Silhouette remplie" : tr ("Autre image derrière");
+            return f;
+        });
+    }
+    sheet ("planche-passages", (numTransitions - 1) * 3, 6, [&] (int i, juce::String& t) { const int k = 1 + i / 3; auto f = B; const float x = .25f + .25f * (float) (i % 3); applyPassage (k, x, A, f, 1, 40, { 2.0, 50 + i % 3, 0 }); t = transitionName (k) + " " + juce::String (x, 2); return f; });
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -585,6 +878,7 @@ int main (int argc, char** argv)
             kit.videos.clear();
             for (auto& f : juce::File::getCurrentWorkingDirectory().getChildFile (demo).findChildFiles (juce::File::findFiles, false, "*.mp4")) kit.videos.push_back (f);
             App app;
+            prepareAi (app.ai);
             for (auto& f : kit.videos) app.bank.add (Importer::read (f, app.bank.newVideoId(), app.bank.folder(), app.bank.ai, {}));
             for (auto& f : juce::File::getCurrentWorkingDirectory().getChildFile (demo).findChildFiles (juce::File::findFiles, false, "*.jpg")) app.bank.add (Importer::readStill (f, app.bank.newVideoId(), app.bank.folder(), app.bank.ai));
             for (auto& s : app.bank.shots)
@@ -609,6 +903,9 @@ int main (int argc, char** argv)
             juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
             return 0;
         }
+        if (args.containsOption ("--planches")) { sheets (juce::File (args.getValueForOption ("--planches")).getChildFile ("a.png"), juce::File (args.getValueForOption ("--planches")).getChildFile ("b.png"), juce::File (args.getValueForOption ("--planches"))); return failures; }
+        if (args.containsOption ("--empreinte")) { fingerprint (kit, juce::File (args.getValueForOption ("--empreinte")), false); return failures; }
+        if (args.containsOption ("--comparer")) { fingerprint (kit, juce::File (args.getValueForOption ("--comparer")), true); return failures; }
         App app;
         prepareAi (app.ai);
         log (app.ai.ready() ? juce::String ("IA presente") : "IA absente : " + app.ai.error());
@@ -619,6 +916,7 @@ int main (int argc, char** argv)
         app.player.setAudio ([&] { juce::AudioBuffer<float> b; juce::String e; readAudio (kit.music, b, e); return b; }());
         testRender (app, out);
         snapshots (app, out);
+        testTools (app, out);
         app.dirty = false;
         testPhotos (kit, home);
         testLikeUser (kit, home);

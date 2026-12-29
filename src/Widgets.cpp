@@ -60,7 +60,8 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     const bool two = style == juce::Slider::TwoValueHorizontal;
     g.setColour (Pal::grid); g.fillRect ((float) x, cy - 2, (float) w, 4.0f);
     g.setColour (s.findColour (juce::Slider::rotarySliderFillColourId).withMultipliedAlpha (a));
-    if (two) g.fillRect (lo, cy - 2, hi - lo, 4.0f); else g.fillRect ((float) x, cy - 2, pos - (float) x, 4.0f);
+    if (two) g.fillRect (lo, cy - 2, hi - lo, 4.0f); else if (s.getMinimum() < 0) { const float mid = (float) x + (float) w * .5f; g.fillRect (juce::jmin (mid, pos), cy - 2, std::abs (pos - mid), 4.0f); g.fillRect (mid - .5f, cy - 5, 1.0f, 10.0f); }      // reglage a deux sens : le zero est au milieu
+    else g.fillRect ((float) x, cy - 2, pos - (float) x, 4.0f);
     g.setColour (Pal::text.withMultipliedAlpha (a));
     if (two) { g.fillRect (lo - 1.5f, cy - 6, 3.0f, 12.0f); g.fillRect (hi - 1.5f, cy - 6, 3.0f, 12.0f); }
     else g.fillRect (pos - 1.5f, cy - 6, 3.0f, 12.0f);
@@ -382,6 +383,11 @@ void Timeline::paint (juce::Graphics& g)
                     if (k.shot >= 0 && q.getWidth() >= 2) drawShot (c, q.toNearestInt(), app.bank.thumb (k.shot));
                     else { c.setColour (juce::Colours::black); c.fillRect (q); }
                     c.setColour (k.locked ? Pal::amber : juce::Colour (0xff111114)); c.drawRect (q, k.locked ? 2 : 1);
+                    if (k.transition != trCut && q.getWidth() > 7)
+                    {   // un passage : petit coin au debut du plan
+                        juce::Path t; t.addTriangle (q.getX(), q.getBottom(), q.getX(), q.getBottom() - 9, q.getX() + 9, q.getBottom());
+                        c.setColour (k.passageByHand ? Pal::amber : Pal::text.withAlpha (.75f)); c.fillPath (t);
+                    }
                 }
             else if (r.lane == effects)
                 for (auto& b : p.blocks)
@@ -412,6 +418,7 @@ void Timeline::mouseMove (const juce::MouseEvent& e)
     auto c = juce::MouseCursor::NormalCursor;
     if (l == blocks && edgeAt ((float) e.x) > 0) c = juce::MouseCursor::LeftRightResizeCursor;
     if (l == intensity) c = juce::MouseCursor::UpDownResizeCursor;
+    if (l == images && onPassage && juce::isPositiveAndBelow (app.project.current, (int) app.project.versions.size())) for (auto& k : app.project.versions[(size_t) app.project.current].clips) if (k.f0 > 0 && std::abs (xAt (toSeconds (k.f0)) - (float) e.x) < 4) c = juce::MouseCursor::PointingHandCursor;
     if (l == text) for (auto& k : app.project.lines) if (k.t0 >= 0 && std::abs (xAt (k.t1) - (float) e.x) < 5) c = juce::MouseCursor::LeftRightResizeCursor;
     setMouseCursor (c);
 }
@@ -437,9 +444,21 @@ void Timeline::mouseDown (const juce::MouseEvent& e)
             if (std::abs (xAt (k.t1) - (float) e.x) < 5) { drag = lineEnd; dragged = (int) i; app.selectedLine = (int) i; break; }
             if (t >= k.t0 && t < k.t1) { drag = lineMove; dragged = (int) i; grab = t - k.t0; app.selectedLine = (int) i; }
         }
-    if (drag == seek || drag == lineMove) app.player.setPosition (t);
+    int passage = -1;
+    if (l == images && juce::isPositiveAndBelow (app.project.current, (int) app.project.versions.size()))
+    {   // clic entre deux plans
+        const auto& c = app.project.versions[(size_t) app.project.current].clips;
+        float best = 7;
+        for (size_t i = 1; i < c.size(); ++i)
+        {
+            const float x = xAt (toSeconds (c[i].f0)), d = std::abs (x - (float) e.x);
+            if (d < best && (d < 4 || xAt (toSeconds (c[i].f1)) - x > 20)) { best = d; passage = (int) i; }
+        }
+    }
+    if (drag == seek || drag == lineMove) app.player.setPosition (passage > 0 ? toSeconds (app.project.versions[(size_t) app.project.current].clips[(size_t) passage].f0) + .005 : t);
     refresh();
     if (onSelect) onSelect();
+    if (passage > 0 && onPassage) onPassage (passage);
 }
 void Timeline::mouseDrag (const juce::MouseEvent& e)
 {
@@ -490,9 +509,9 @@ void Timeline::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
 //============================================================================== ecran
 void Screen::show (double t, bool force)
 {
-    const int f = (int) (t * fps + .001);
-    if (f == last && ! force) return;
-    last = f;
+    const int f = (int) (t * fps + .001), a = app.bank.cutter->arrivals;
+    if (f == last && a == masks && ! force) return;      // un detourage vient d'arriver : on redessine
+    last = f; masks = a;
     if (app.project.version() == nullptr) { image = {}; repaint(); return; }
     app.preview (t, frame, true, withEffects);
     frame.toImage (image);

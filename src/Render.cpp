@@ -79,6 +79,8 @@ bool RenderJob::work()
     }
 
     const auto& clips = version.clips;
+    if (std::any_of (clips.begin(), clips.end(), [] (auto& c) { return c.touch.cutout != cuNone; })) { say (tr ("Je prépare le détourage")); source->ai.loadEyes (modelFolder()); }
+    bank.cutter->wait = true;
     const double began = juce::Time::getMillisecondCounterHiRes();
     int computed = 0, skipped = 0, lost = 0;
     juce::StringArray files;
@@ -151,7 +153,7 @@ bool RenderJob::work()
             if (i < 0 || i >= (int) clips.size()) return;
             const auto& c = clips[(size_t) i];
             if (const auto* s = bank.shot (c.shot)) open ({ i * 2, s->id, s->start + c.offset, Compositor::span (*s, c.offset, c.length(), c.speed), c.reverse, 0 });
-            if (c.overlay != ovNone) if (const auto* s = bank.shot (c.overlayShot)) open ({ i * 2 + 1, s->id, s->start + c.overlayOffset, Compositor::span (*s, c.overlayOffset, c.length(), 1.0f), false, 0 });
+            if (Compositor::needsOverlay (c)) if (const auto* s = bank.shot (c.overlayShot)) open ({ i * 2 + 1, s->id, s->start + c.overlayOffset, Compositor::span (*s, c.overlayOffset, c.length(), 1.0f), false, 0 });
         };
         Compositor compositor;
         Frame image;

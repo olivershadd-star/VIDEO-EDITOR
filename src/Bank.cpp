@@ -96,6 +96,13 @@ bool Bank::save() const
         juce::Array<juce::var> m { s.light, s.motion, s.sharp, s.warmth };
         o->setProperty ("mesures", m); o->setProperty ("famille", s.family); o->setProperty ("surete", s.confidence);
         o->setProperty ("main", s.byHand); o->setProperty ("coeur", s.favourite); o->setProperty ("etat", (int) s.status); o->setProperty ("raison", s.reason);
+        if (s.studied)
+        {
+            juce::Array<juce::var> e { s.faces, s.focusX, s.focusY, s.focusW, s.focusH, s.dirX, s.dirY, s.shake, s.best, s.low, s.high, s.aspect };
+            for (auto x : s.mean) e.add (x);
+            for (auto x : s.dev) e.add (x);
+            o->setProperty ("releves", e);
+        }
         o->setProperty ("sens", embeddingToVar (s.meaning));
         ss.add (juce::var (o));
     }
@@ -142,6 +149,12 @@ void Bank::load()
                 s.id = (int) x["id"]; s.video = (int) x["video"]; s.start = (int) x["a"]; s.length = (int) x["n"]; s.family = (int) x["famille"]; s.confidence = (float) (double) x["surete"];
                 s.byHand = (bool) x["main"]; s.favourite = (bool) x["coeur"]; s.status = (Status) juce::jlimit (0, 2, (int) x["etat"]); s.reason = x["raison"].toString();
                 if (auto* m = x["mesures"].getArray(); m && m->size() == 4) { s.light = (float) (double) (*m)[0]; s.motion = (float) (double) (*m)[1]; s.sharp = (float) (double) (*m)[2]; s.warmth = (float) (double) (*m)[3]; }
+                if (auto* e = x["releves"].getArray(); e && e->size() == 18)
+                {
+                    auto f = [&] (int i) { return (float) (double) (*e)[i]; };
+                    s.studied = true; s.faces = (bool) (*e)[0]; s.focusX = f (1); s.focusY = f (2); s.focusW = f (3); s.focusH = f (4); s.dirX = f (5); s.dirY = f (6); s.shake = f (7); s.best = (int) (*e)[8]; s.low = f (9); s.high = f (10); s.aspect = juce::jlimit (.1f, 10.0f, f (11));
+                    for (int i = 0; i < 3; ++i) { s.mean[i] = f (12 + i); s.dev[i] = f (15 + i); }
+                }
                 s.meaning = embeddingFromVar (x["sens"]);
                 nextShot = juce::jmax (nextShot, s.id + 1);
                 if (const auto* q = video (s.video); q != nullptr && s.length > 0) { s.photo = q->photo; shots.push_back (std::move (s)); }
@@ -188,6 +201,49 @@ bool Bank::frame (int vid, int f, Frame& out) const
     if (! i.isValid()) return false;
     out = Frame::from (i);
     return true;
+}
+const std::vector<juce::Point<float>>& Bank::steady (const Shot& s) const
+{
+    const auto known = paths.find (s.id);
+    if (known != paths.end()) return known->second;
+    if (paths.size() > 400) paths.clear();
+    auto& out = paths[s.id];
+    if (s.photo || s.length < 4) return out;
+    std::vector<juce::Point<float>> way { {} };
+    Frame a, b;
+    frame (s.video, s.start, a);
+    for (int i = 1; i < s.length; ++i)
+    {
+        auto d = juce::Point<float>();
+        if (frame (s.video, s.start + i, b) && a.w == b.w && a.h == b.h) d = globalMove (a, b);
+        way.push_back (way.back() + d);
+        std::swap (a, b);
+    }
+    for (int i = 0; i < (int) way.size(); ++i)
+    {   // le chemin voulu : le meme, sans les tremblements
+        juce::Point<float> t; float n = 0;
+        for (int k = -20; k <= 20; ++k)
+        {
+            const float w = std::exp (-(float) (k * k) / 160.0f);
+            t += way[(size_t) juce::jlimit (0, (int) way.size() - 1, i + k)] * w; n += w;
+        }
+        const auto d = t / n - way[(size_t) i];
+        out.push_back ({ juce::jlimit (-.045f, .045f, d.x), juce::jlimit (-.026f, .026f, d.y) });
+    }
+    return out;
+}
+int Bank::study (const std::vector<Shot>& done)
+{
+    int n = 0;
+    for (auto& d : done)
+        if (auto* s = shot (d.id); s != nullptr && ! s->studied && s->start == d.start && s->length == d.length)
+        {
+            s->studied = true; s->faces = d.faces; s->focusX = d.focusX; s->focusY = d.focusY; s->focusW = d.focusW; s->focusH = d.focusH; s->dirX = d.dirX; s->dirY = d.dirY; s->shake = d.shake; s->best = d.best;
+            s->aspect = d.aspect; s->low = d.low; s->high = d.high;
+            std::copy (std::begin (d.mean), std::end (d.mean), s->mean); std::copy (std::begin (d.dev), std::end (d.dev), s->dev);
+            ++n;
+        }
+    return n;
 }
 juce::Image Bank::thumb (int id)
 {
@@ -320,6 +376,7 @@ void prepareAi (Ai& ai)
 {
     static juce::CriticalSection once;
     const juce::ScopedLock sl (once);
+    if (! ai.seesFaces() || ! ai.cuts()) ai.loadEyes (modelFolder());
     if (! ai.ready() && ! ai.load (modelFolder())) return;
     for (auto& w : vocabulary) ai.text (tr (w.phrase));   // garde en memoire : le rangement devient instantane
 }
@@ -677,6 +734,10 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
             if (progress && ! progress (0.9f + 0.1f * (float) i / (float) r.shots.size())) { packFile.deleteFile(); r.error = tr ("arrêté"); return r; }
         }
     }
+    {   // sujet, moment fort, mouvement, couleurs
+        Pack pack (packFile);
+        for (auto& s : r.shots) if (s.status != Status::rejected) studyShot (pack, ai, s);
+    }
     if (r.shots.empty()) { packFile.deleteFile(); r.error = "aucun plan utilisable"; }
     return r;
 }
@@ -869,6 +930,7 @@ ImportResult Importer::readStill (const juce::File& file, int id, const juce::Fi
     else if (sharp < 0.5f) { s.status = Status::rejected; s.reason = tr ("image unie"); }
     else if (sharp < 1.8f) { s.status = Status::verify; s.reason = tr ("très floue"); }
     if (ai.ready() && s.status != Status::rejected) s.meaning = ai.image (f.px.data(), f.w, f.h, f.w * 3);
+    { Pack pack (packFile); studyShot (pack, ai, s); }
     r.shots.push_back (std::move (s));
     return r;
 }

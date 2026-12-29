@@ -28,14 +28,22 @@ public:
     void forget() { lastFrame = -10; }
     static int span (const Shot&, int offset, int length, float speed);
     static std::vector<Fx> fxAt (const Project&, double t);
+    static std::vector<Fx> fxFor (const Project&, const Clip*, double t);       // reglages du plan, sinon du bloc, sinon du style
+    static bool needsOverlay (const Clip& c) { return c.overlayShot >= 0 && (c.overlay != ovNone || c.touch.cutout == cuBackdrop || c.touch.cutout == cuFill); }
 
 private:
-    struct Now { float amount[numFx] {}; float kick = 0, intensity = 0; double t = 0; int frame = 0; };
-    bool layer (const Clip&, int clipIndex, bool overlay, const Bank&, const Now&, int w, int h, const Fetch&, Frame& out);
-    void grade (Frame&, const Now&);
-    void finish (Frame&, const Now&);
+    struct Now { float amount[numFx] {}, a[numFx] {}, b[numFx] {}; float kick = 0; double t = 0; int frame = 0; std::vector<Fx> chain; };
+    Now nowFor (const Project&, const Clip*, int frame) const;
+    bool layer (const Project&, const Clip&, int clipIndex, bool overlay, const Bank&, const Now&, int w, int h, const Fetch&, Frame& out);
+    void whole (const Project&, const Clip&, int clipIndex, const Bank&, const Now&, int w, int h, const Fetch&, Frame& out);
+    static void grade (Frame&, const Now&);
+    static void finish (Frame&, const Now&);
+    void trails (Frame&, const Now&);
+    void chain (Frame&, const Now&, bool withTrails, const std::function<void (Frame&)>& light);
+    static void tone (Frame&, const Project&, const Clip&, const Shot&);
     static void text (Frame&, const Project&, double t);
-    Frame a, b, over, trail;
+    Frame a, over, trail, cut;
     int lastFrame = -10;
+    bool trailed = false;
 };
 }

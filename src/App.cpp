@@ -56,13 +56,14 @@ App::App()
     helpers.emplace_back ([this, flag = alive]
     {
         prepareAi (ai);
-        juce::MessageManager::callAsync ([this, flag] { if (*flag) { aiChecked = true; if (! ai.ready()) say (tr ("IA absente : ") + ai.error() + tr (". Le rangement se fait par lumière et mouvement.")); bank.sendChangeMessage(); } });
+        juce::MessageManager::callAsync ([this, flag] { if (*flag) { aiChecked = true; if (! ai.ready()) say (tr ("IA absente : ") + ai.error() + tr (". Le rangement se fait par lumière et mouvement.")); bank.sendChangeMessage(); studyOldShots(); } });
     });
     startTimer (1000);
 }
 App::~App()
 {
     *alive = false;
+    *closing = true;
     stopTimer();
     player.play (false);
     job.stop();
@@ -107,7 +108,7 @@ void App::openProject (const juce::File& f)
             auto b = std::make_shared<juce::AudioBuffer<float>>();
             juce::String e;
             const bool ok = readAudio (sound, *b, e);
-            juce::MessageManager::callAsync ([this, flag, b, ok, e] { if (! *flag) return; analysing = false; if (ok) player.setAudio (std::move (*b)); else say (e); sendChangeMessage(); });
+            juce::MessageManager::callAsync ([this, flag, b, ok, e] { if (! *flag) return; analysing = false; if (ok) { if (project.bass.empty()) measureBands (*b, 44100, project); player.setAudio (std::move (*b)); } else say (e); sendChangeMessage(); });
         });
     }
     else if (project.audio.isNotEmpty()) say (tr ("Le morceau est introuvable : ") + project.audio);
@@ -144,7 +145,7 @@ void App::openMusic (const juce::File& f)
             remember();
             project.audio = f.getFullPathName();
             project.duration = p->duration; project.bpm = p->bpm; project.firstBeat = p->firstBeat; project.barPhase = p->barPhase;
-            project.kicks = p->kicks; project.wave = p->wave; project.blocks = p->blocks;
+            project.kicks = p->kicks; project.wave = p->wave; project.bass = p->bass; project.treble = p->treble; project.blocks = p->blocks;
             for (auto& l : project.lines) { l.t0 = l.t1 = -1; }
             project.versions.clear();
             if (project.name == "Sans titre" || project.name.isEmpty()) project.name = f.getFileNameWithoutExtension();
@@ -256,11 +257,126 @@ void App::replaceClip (int c, int shot)
     remember();
     auto& q = project.version()->clips[(size_t) c];
     Dice d (freshSeed());
-    q.speed = 1; q.mirror = false; q.zoom = 1;
+    q.speed = 1; q.mirror = false; q.zoom = 1; q.freeze = false; q.touch = {};
     Engine (bank, project).place (q, shot, d);
     q.why = tr ("choisi à la main");
     q.locked = true;
     changed();
+}
+void App::editClip (int c, const std::function<void (Clip&)>& f, bool start, bool finished)
+{
+    auto* v = project.version();
+    if (v == nullptr || ! juce::isPositiveAndBelow (c, (int) v->clips.size())) return;
+    if (start) remember();
+    auto& q = project.version()->clips[(size_t) c];
+    f (q);
+    q.locked = true;                              // un plan retouche ne bouge plus aux tirages
+    const auto* s = bank.shot (q.shot);
+    if (s != nullptr && ! s->photo) q.offset = juce::jlimit (0, juce::jmax (0, s->length - 2), q.offset);
+    dirty = true;
+    if (finished) changed();
+}
+void App::moveCut (int c, int halves)
+{
+    auto* v = project.version();
+    if (v == nullptr || ! juce::isPositiveAndBelow (c, (int) v->clips.size() - 1)) return;
+    const auto &me = v->clips[(size_t) c], &after = v->clips[(size_t) c + 1];
+    const double half = project.beatLength() / 2, origin = project.firstBeat, now = toSeconds (me.f1);
+    // sur la grille : le demi-temps suivant dans le sens demande
+    const double k = (now - origin) / half, to = halves > 0 ? std::floor (k + .02 + 1) : std::ceil (k - .02 - 1);
+    const int f = juce::jlimit (me.f0 + 4, after.f1 - 4, toFrame (origin + to * half));
+    if (f == me.f1) { say (tr ("Plus de place pour déplacer cette coupe")); return; }
+    remember();
+    v = project.version();
+    auto &p = v->clips[(size_t) c], &q = v->clips[(size_t) c + 1];
+    const int d = f - p.f1;
+    p.f1 = q.f0 = f;
+    p.locked = q.locked = true;
+    for (auto* x : { &p, &q })
+        if (const auto* s = bank.shot (x->shot); s && ! s->photo)
+        {
+            if (x == &q) x->offset = juce::jlimit (0, juce::jmax (0, s->length - 2), x->offset + (int) (d * x->speed));
+            const int need = (int) ((float) x->length() * x->speed);
+            if (x->offset + need > s->length) x->offset = juce::jmax (0, s->length - need);
+            if (need > s->length) x->speed = juce::jmax (.25f, (float) s->length / (float) juce::jmax (1, x->length()));
+        }
+    q.transitionFrames = juce::jmin (q.transitionFrames, q.length());
+    changed();
+}
+void App::copyTouch (int c)
+{
+    const auto* v = project.version();
+    if (v == nullptr || ! juce::isPositiveAndBelow (c, (int) v->clips.size())) return;
+    copied = std::make_unique<Clip> (v->clips[(size_t) c]);
+    say (tr ("Retouche copiée. Coller la pose sur un plan, une famille ou un bloc."));
+    sendChangeMessage();
+}
+int App::pasteTouch (int c, PasteOn on)
+{
+    const auto* v = project.version();
+    if (copied == nullptr || v == nullptr || ! juce::isPositiveAndBelow (c, (int) v->clips.size())) return 0;
+    remember();
+    auto& clips = project.version()->clips;
+    const auto* me = bank.shot (clips[(size_t) c].shot);
+    const int family = me ? me->family : -1, block = project.blockAt (toSeconds (clips[(size_t) c].f0) + .02);
+    int n = 0;
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        auto& q = clips[(size_t) i];
+        const auto* s = bank.shot (q.shot);
+        if (on == onClip ? i != c : (on == onFamily ? s == nullptr || s->family != family : (on == onBlock && project.blockAt (toSeconds (q.f0) + .02) != block))) continue;
+        q.touch = copied->touch; q.ownFx = copied->ownFx; q.fx = copied->fx;
+        if ((q.touch.cutout == cuBackdrop || q.touch.cutout == cuFill) && q.overlayShot < 0) { q.overlayShot = copied->overlayShot; q.overlayOffset = 0; }
+        q.locked = true;
+        ++n;
+    }
+    say (tr ("Retouche posée sur ") + juce::String (n) + (n > 1 ? " plans" : " plan"));
+    changed();
+    return n;
+}
+bool App::setModelPhoto (const juce::File& f)
+{
+    Frame q;
+    juce::String e;
+    Shot s;
+    if (Importer::isVideo (f)) { say (tr ("Choisis une photo, pas une vidéo")); return false; }
+    if (! readPhoto (f, proxyW, proxyH, q, e)) { say (f.getFileName() + " : " + e); return false; }
+    studyColours (q, s);
+    remember();
+    project.modelPhoto = f.getFullPathName();
+    std::copy (std::begin (s.mean), std::end (s.mean), project.modelMean);
+    std::copy (std::begin (s.dev), std::end (s.dev), project.modelDev);
+    if (project.modelAmount < .05f) project.modelAmount = .7f;
+    say (tr ("Le clip prend les couleurs de ") + f.getFileName());
+    changed();
+    return true;
+}
+void App::studyOldShots()
+{
+    auto todo = std::make_shared<std::vector<Shot>>();
+    for (auto& s : bank.shots) if (! s.studied && s.status != Status::rejected) { Shot q; q.id = s.id; q.video = s.video; q.start = s.start; q.length = s.length; q.photo = s.photo; todo->push_back (q); }
+    if (todo->empty()) return;
+    say (tr ("J'étudie les images déjà rangées : sujet, moment fort, mouvement…"));
+    helpers.emplace_back ([this, flag = alive, stop = closing, todo, folder = bank.folder()]
+    {
+        std::vector<Shot> done;
+        auto send = [&] (bool end)
+        {
+            juce::MessageManager::callAsync ([this, flag, end, all = done] { if (! *flag) return; bank.study (all); if (end) { bank.save(); say (tr ("Banque prête pour les outils intelligents")); sendChangeMessage(); } });
+            done.clear();
+        };
+        std::unique_ptr<Pack> pack;
+        int video = -1;
+        for (auto& s : *todo)
+        {
+            if (*stop) return;
+            if (s.video != video) { pack = std::make_unique<Pack> (Bank::pack (folder, s.video)); video = s.video; }
+            studyShot (*pack, ai, s);
+            done.push_back (s);
+            if (done.size() >= 40) send (false);
+        }
+        send (true);
+    });
 }
 int App::clipAt (double t) const
 {
@@ -270,38 +386,58 @@ int App::clipAt (double t) const
     for (size_t i = 0; i < c.size(); ++i) if (f >= c[i].f0 && f < c[i].f1) return (int) i;
     return -1;
 }
+const Frame* App::held_ (const Compositor::Ask& a)
+{
+    const auto* s = bank.shot (a.shot);
+    if (s == nullptr) return nullptr;
+    if (s->photo)
+    {
+        auto& k = held[a.layer];
+        if (k.video != s->video || k.whole != project.wholePhotos)
+        {
+            k.video = s->video; k.index = -1; k.whole = project.wholePhotos;
+            if (bank.frame (s->video, 0, k.frame)) photoCanvas (k.frame, proxyW, proxyH, k.whole); else k.frame.size (0, 0);
+        }
+        return &k.frame;
+    }
+    const int i = a.start + (a.reverse ? a.span - 1 - a.index : a.index);
+    auto& k = held[a.layer];
+    if (k.video != s->video || k.index != i) { k.video = s->video; k.index = i; if (! bank.frame (s->video, i, k.frame)) k.frame.size (0, 0); }
+    return &k.frame;
+}
+void App::catalogue (double t, int id, Frame& out)
+{
+    const auto* v = project.version();
+    const int i = clipAt (t);
+    constexpr int w = 208, h = 117;
+    if (v == nullptr || i < 0) { out.size (w, h); out.black(); return; }
+    if (held.size() > 24) held.clear();
+    Project p;
+    p.duration = project.duration; p.kicks = project.kicks; p.blocks = project.blocks; p.bass = project.bass; p.treble = project.treble; p.wholePhotos = project.wholePhotos; p.showText = false;
+    for (auto& b : p.blocks) b.ownFx = false;
+    p.style.fx = { { id, id == fxStutter || id == fxTrails ? .8f : (id == fxBars || id == fxNegative || id == fxStrobe ? 1.0f : .75f), 0 } };
+    Version one;
+    one.clips = { v->clips[(size_t) i] };
+    auto& c = one.clips[0];
+    c.ownFx = false; c.transition = trCut; c.transitionFrames = 0; c.touch.cutout = cuNone; c.overlay = ovNone;
+    sampler.render (p, one, bank, juce::jlimit (c.f0, c.f1 - 1, toFrame (t)), w, h, [this] (const Compositor::Ask& a) { return held_ (a); }, out, false);
+}
 void App::preview (double t, Frame& out, bool text, bool effects, int w, int h)
 {
     out.size (w, h);
     const auto* v = project.version();
     if (v == nullptr || v->clips.empty()) { out.black(); return; }
     if (held.size() > 24) held.clear();
-    auto fetch = [this] (const Compositor::Ask& a) -> const Frame*
-    {
-        const auto* s = bank.shot (a.shot);
-        if (s == nullptr) return nullptr;
-        if (s->photo)
-        {
-            auto& k = held[a.layer];
-            if (k.video != s->video || k.whole != project.wholePhotos)
-            {
-                k.video = s->video; k.index = -1; k.whole = project.wholePhotos;
-                if (bank.frame (s->video, 0, k.frame)) photoCanvas (k.frame, proxyW, proxyH, k.whole); else k.frame.size (0, 0);
-            }
-            return &k.frame;
-        }
-        const int i = a.start + (a.reverse ? a.span - 1 - a.index : a.index);
-        auto& k = held[a.layer];
-        if (k.video != s->video || k.index != i) { k.video = s->video; k.index = i; if (! bank.frame (s->video, i, k.frame)) k.frame.size (0, 0); }
-        return &k.frame;
-    };
+    auto fetch = [this] (const Compositor::Ask& a) { return held_ (a); };
     const int f = juce::jlimit (0, juce::jmax (0, project.totalFrames() - 1), (int) (t * fps + 0.001));
     if (effects) { compositor.render (project, *v, bank, f, w, h, fetch, out, text); return; }
     auto bare = project;
     bare.style.fx.clear();
     for (auto& b : bare.blocks) b.ownFx = false;
+    auto plain = *v;
+    for (auto& c : plain.clips) c.ownFx = false;
     Compositor c;
-    c.render (bare, *v, bank, f, w, h, fetch, out, text);
+    c.render (bare, plain, bank, f, w, h, fetch, out, text);
 }
 
 //------------------------------------------------------------------------------ styles

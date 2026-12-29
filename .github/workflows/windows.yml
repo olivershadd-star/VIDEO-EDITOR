@@ -35,6 +35,13 @@ jobs:
           pip install -q "numpy<2.2" transformers==4.46.3 sentence-transformers==3.3.1 onnx==1.17.0 onnxruntime==1.20.1 scikit-image==0.24.0 pooch pillow
           python tools/fabriquer_ia.py modele/IA
           ls -la modele/IA modele/verification
+      - name: Ajouter les visages et le detourage
+        run: |
+          curl -fsSL --retry 3 -o modele/IA/visages.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+          curl -fsSL --retry 3 -o modele/IA/detourage.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+          sha256sum modele/IA/visages.onnx modele/IA/detourage.onnx
+          echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  modele/IA/visages.onnx" | sha256sum -c
+          echo "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8  modele/IA/detourage.onnx" | sha256sum -c
       - uses: actions/upload-artifact@v4
         with:
           name: modele

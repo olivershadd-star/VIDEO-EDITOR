@@ -1,4 +1,5 @@
 #include "Pages.h"
+#include "Tools.h"
 
 namespace pf
 {
@@ -615,9 +616,20 @@ private:
 class MontagePage : public Page, private juce::Timer
 {
 public:
-    explicit MontagePage (App& a) : Page (a), screen (a), time (a, Timeline::blocks | Timeline::wave | Timeline::text | Timeline::images | Timeline::effects), others (a)
+    explicit MontagePage (App& a) : Page (a), screen (a), time (a, Timeline::blocks | Timeline::wave | Timeline::text | Timeline::images | Timeline::effects), others (a), touch (a), catalogue (a)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &screen, &time, &play, &loop, &back, &next, &full, &words, &lock, &drop, &others, &all, &one, &bloc, &style, &edit }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &screen, &time, &play, &loop, &back, &next, &full, &words, &lock, &drop, &others, &all, &one, &bloc, &style, &edit, &draw, &retouch }) addAndMakeVisible (c);
+        addChildComponent (touch);
+        draw.onClick = [this] { setTouching (false); };
+        retouch.onClick = [this] { setTouching (true); };
+        touch.onLive = [this] { screen.show (app.player.position(), true); };
+        touch.onTab = [this] { screen.handles = touching && touch.tab() == TouchPanel::frameTab; };
+        touch.onCatalogue = [this] { catalogue.open (*this, touch.fx(), [this] (int id) { touch.addFx (id); }); };
+        touch.onPreview = [this] (double from, double to) { app.player.setPosition (from); stopAt = to; app.player.play (true); };
+        screen.onMove = [this] (float dx, float dy, bool start) { app.editClip (clip, [&] (Clip& c) { const float z = std::pow (4.0f, c.touch.zoom); const float side = c.mirror != c.touch.flip ? -1.0f : 1.0f; c.touch.x = juce::jlimit (-1.0f, 1.0f, c.touch.x - side * dx * 2.4f / z); c.touch.y = juce::jlimit (-1.0f, 1.0f, c.touch.y - dy * 2.4f / z); }, start, false); screen.show (app.player.position(), true); touch.refresh(); };
+        screen.onMoved = [this] { app.editClip (clip, [] (Clip&) {}, false); };
+        screen.onZoom = [this] (float d) { app.editClip (clip, [d] (Clip& c) { c.touch.zoom = juce::jlimit (0.0f, 1.0f, c.touch.zoom + d * .18f); }, juce::Time::getMillisecondCounter() - wheel > 800); wheel = juce::Time::getMillisecondCounter(); };
+        time.onPassage = [this] (int) { sync (true); setTouching (true); touch.openTab (TouchPanel::passageTab); };
         for (int i = 0; i < 3; ++i) { auto* b = versions.add (new Btn ("Version " + juce::String (i + 1), Engine::flavourName (i))); addAndMakeVisible (b); b->onClick = [this, i] { if (i < (int) app.project.versions.size()) { app.project.current = i; app.changed(); } }; }
         static const char* tips[] { "À zéro, toujours l'image la plus logique. À fond, presque n'importe laquelle.", "Rythme des coupes", "Combien de fois les images d'un premier bloc reviennent", "Poids du sens des phrases dans le choix des images", "Images posées les unes sur les autres", "Respirations noires", "À gauche, que des vidéos. Au milieu, selon ce que contient la banque. À droite, que des photos." };
         for (int i = 0; i < numKnobs; ++i)
@@ -647,7 +659,18 @@ public:
         edit.onClick = [this] { go (3); };
         style.onChange = [this] { const int i = style.getSelectedId() - 1; if (juce::isPositiveAndBelow (i, (int) app.styles.size()) && app.styles[(size_t) i].name != app.project.style.name) { app.remember(); app.project.style = app.styles[(size_t) i]; if (! app.project.versions.empty() && app.canDraw()) { auto& v = *app.project.version(); v = Engine (app.bank, app.project).make (juce::Time::currentTimeMillis() & 0xffffff, v.flavour, &v); } app.changed(); } };
         time.onSelect = [this] { sync (true); };
+        draw.setToggleState (true, juce::dontSendNotification);
         startTimerHz (50);
+    }
+    void setTouching (bool on)
+    {
+        touching = on;
+        draw.setToggleState (! on, juce::dontSendNotification);
+        retouch.setToggleState (on, juce::dontSendNotification);
+        screen.handles = on && touch.tab() == TouchPanel::frameTab;
+        if (on) { app.player.play (false); touch.show (clip); touch.refresh(); }
+        resized();
+        repaint();
     }
     void setLoop()
     {
@@ -671,6 +694,7 @@ public:
         if (c == 'v') { if (const auto* q = now()) app.lockClip (clip, ! q->locked); return true; }
         if (c == 'x') { app.throwClip (clip); return true; }
         if (c == 'r') { app.redrawClip (clip); return true; }
+        if (c == 'e') { setTouching (! touching); return true; }
         if (k == juce::KeyPress::escapeKey && big) { big = false; resized(); repaint(); return true; }
         return false;
     }
@@ -686,6 +710,7 @@ public:
             const auto* q = now();
             lock.setToggleState (q && q->locked, juce::dontSendNotification);
             for (auto* b : { &lock, &drop, &one }) b->setEnabled (q != nullptr);
+            if (touching) { touch.show (clip); if (force) touch.refresh(); }
             if (! app.player.playing() || force) others.setShots (q ? Engine (app.bank, app.project).alternatives (*app.project.version(), clip, 4) : std::vector<int>());
             repaint (a2);
         }
@@ -694,6 +719,7 @@ public:
     void timerCallback() override
     {
         if (! isShowing()) return;
+        if (stopAt > 0 && (app.player.position() >= stopAt || ! app.player.playing())) { if (app.player.playing()) app.player.play (false); stopAt = -1; }
         const bool p = app.player.playing();
         play.setButtonText (p ? "Pause" : "Lecture");
         sync (false);
@@ -729,7 +755,10 @@ public:
             auto t = r.removeFromBottom (32).withSizeKeepingCentre (600, bh);
             transport (t);
         }
-        for (auto* c : getChildren()) if (c != &screen && c != &play && c != &loop && c != &back && c != &next && c != &words && c != &full) c->setVisible (! big);
+        for (auto* c : getChildren()) if (c != &screen && c != &play && c != &loop && c != &back && c != &next && c != &words && c != &full && c != &catalogue) c->setVisible (! big);
+        touch.setVisible (! big && touching);
+        for (auto* d : dials) d->setVisible (! big && ! touching);
+        for (auto* c : std::initializer_list<juce::Component*> { &style, &edit, &all, &bloc }) c->setVisible (! big && ! touching);
         full.setButtonText (big ? "Retour" : tr ("Plein écran"));
         if (big) return;
         a4 = r.removeFromBottom (juce::jlimit (230, 330, getHeight() * 34 / 100));
@@ -759,7 +788,11 @@ public:
         one.setBounds (b);
         d.removeFromBottom (6);
         why = d;
-        auto e = a3.reduced (10).withTrimmedTop (titleH - 8);
+        auto e = a3.reduced (10);
+        auto m0 = e.removeFromTop (24);
+        draw.setBounds (m0.removeFromLeft (m0.getWidth() / 2 - 3)); m0.removeFromLeft (6); retouch.setBounds (m0);
+        e.removeFromTop (8);
+        touch.setBounds (e);
         auto y = e.removeFromTop (26);
         edit.setBounds (y.removeFromRight (80)); y.removeFromRight (6); style.setBounds (y);
         auto z = e.removeFromBottom (30);
@@ -784,8 +817,8 @@ public:
         {
             drawPanel (g, a1, juce::isPositiveAndBelow (app.project.current, (int) app.project.versions.size()) ? tr ("APERÇU   ") : tr ("APERÇU"));
             drawPanel (g, a2, "LE PLAN SOUS LE CURSEUR");
-            drawPanel (g, a3, "LE TIRAGE");
-            drawPanel (g, a4, "LE CLIP", tr ("molette = zoom   |   contour ambre = verrouillé   |   V verrouiller, X jeter, R relancer, flèches = plan suivant"));
+            drawPanel (g, a3, {});
+            drawPanel (g, a4, "LE CLIP", tr ("molette = zoom   |   clic entre deux plans = passage   |   V verrouiller, X jeter, R relancer, E retoucher, flèches = plan suivant"));
             auto w = why;
             if (const auto* q = now())
             {
@@ -807,6 +840,12 @@ private:
     juce::OwnedArray<Dial> dials;
     Btn play { "Lecture", "Espace" }, loop { "Boucler ce bloc" }, back { "<", tr ("Plan précédent") }, next { ">", "Plan suivant" }, full { tr ("Plein écran") }, words { "Texte", tr ("Affiche les phrases dans le clip") }, lock { "Verrouiller", tr ("Ce plan ne bougera plus aux prochains tirages") }, drop { "Jeter", tr ("Remplace ce plan, et il ne reviendra plus dans ce projet") }, all, one { "Relancer", "Tire une autre image ici" }, bloc { "Ce bloc seulement" }, edit { "Modifier" };
     juce::ComboBox style;
+    TouchPanel touch;
+    FxCatalogue catalogue;
+    Btn draw { "LE TIRAGE", tr ("Les réglages du hasard, pour tout le clip") }, retouch { "RETOUCHER CE PLAN", tr ("Cadre, temps, couleur, superposition, passage, effets (touche E)") };
+    bool touching = false;
+    double stopAt = -1;
+    juce::uint32 wheel = 0;
     juce::Rectangle<int> a1, a2, a3, a4, clock, why;
     int clip = -1;
     bool was = false, big = false;
@@ -822,12 +861,12 @@ public:
         const auto& r = recipe();
         float top = 1;
         for (auto w : r.weights) top = juce::jmax (top, w);
-        const int n = numTransitions, w = getWidth() / n;
+        const int n = numKinds, w = getWidth() / n;
         for (int i = 0; i < n; ++i)
         {
             auto c = juce::Rectangle<int> (i * w, 0, w - 4, getHeight());
             g.setFont (Pal::sans (10.5f)); g.setColour (r.weights[i] > 0 ? Pal::text : Pal::dim.withAlpha (.6f));
-            g.drawFittedText (transitionName (i), c.removeFromBottom (13), juce::Justification::centred, 1, .7f);
+            g.drawFittedText (i == pkLight ? juce::String ("Flash") : (i == pkMove ? juce::String ("Bouge") : kindName (i)), c.removeFromBottom (13), juce::Justification::centred, 1, .75f);
             g.setColour (Pal::grid); g.fillRect (c);
             g.setColour (Pal::amber); g.fillRect (c.removeFromBottom ((int) (c.getHeight() * r.weights[i] / top)));
         }
@@ -837,7 +876,7 @@ public:
     {
         if (e.mouseWasClicked() || true)
         {
-            const int i = juce::jlimit (0, numTransitions - 1, e.getMouseDownX() * numTransitions / juce::jmax (1, getWidth()));
+            const int i = juce::jlimit (0, numKinds - 1, e.getMouseDownX() * numKinds / juce::jmax (1, getWidth()));
             recipe().weights[i] = std::round (juce::jlimit (0.0f, 1.0f, 1 - (float) e.y / (float) (getHeight() - 13)) * 6);
             repaint();
         }
@@ -888,13 +927,13 @@ struct RecipeRow : public juce::Component
     {
         auto r = getLocalBounds().withTrimmedLeft (96).withTrimmedRight (8);
         const int w = r.getWidth();
-        auto a = r.removeFromLeft (w * 36 / 100);
+        auto a = r.removeFromLeft (w * 30 / 100);
         label = a.removeFromRight (84).withTrimmedLeft (6);
         range.setBounds (a.withSizeKeepingCentre (a.getWidth(), 22));
         r.removeFromLeft (8);
         cut.setBounds (r.removeFromLeft (w * 21 / 100).withSizeKeepingCentre (w * 21 / 100, 24));
         r.removeFromLeft (12);
-        energy.setBounds (r.removeFromRight (w * 16 / 100).withSizeKeepingCentre (w * 16 / 100, 22));
+        energy.setBounds (r.removeFromRight (w * 13 / 100).withSizeKeepingCentre (w * 13 / 100, 22));
         r.removeFromRight (12);
         bars.setBounds (r.reduced (0, 4));
     }
@@ -906,41 +945,13 @@ struct RecipeRow : public juce::Component
     juce::Rectangle<int> label;
 };
 
-struct FxRow : public juce::Component
-{
-    FxRow (App& a, std::function<std::vector<Fx>&()> l, int i) : app (a), list (std::move (l)), index (i)
-    {
-        addAndMakeVisible (amount); addAndMakeVisible (follow); addAndMakeVisible (remove);
-        const auto f = list()[(size_t) i];
-        id = f.id;
-        amount.setSliderStyle (juce::Slider::LinearHorizontal); amount.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0); amount.setRange (0, 1); amount.setValue (f.amount, juce::dontSendNotification);
-        amount.setColour (juce::Slider::rotarySliderFillColourId, Pal::amber); amount.setTooltip (fxHelp (f.id)); amount.setScrollWheelEnabled (false);
-        amount.onDragStart = [this] { app.remember(); };
-        amount.onValueChange = [this] { if (index < (int) list().size()) list()[(size_t) index].amount = (float) amount.getValue(); repaint(); if (onLive) onLive(); };
-        amount.onDragEnd = [this] { app.changed(); };
-        for (int k = 0; k < 3; ++k) follow.addItem (followName (k), k + 1);
-        follow.setSelectedId (f.follow + 1, juce::dontSendNotification);
-        follow.setTooltip (tr ("Fixe, au rythme du kick, ou selon l'intensité du bloc"));
-        follow.onChange = [this] { app.remember(); if (index < (int) list().size()) list()[(size_t) index].follow = follow.getSelectedId() - 1; app.changed(); };
-        remove.onClick = [this] { app.remember(); auto& l = list(); if (index < (int) l.size()) l.erase (l.begin() + index); app.changed(); };
-    }
-    void paint (juce::Graphics& g) override { g.setFont (Pal::sans (12.5f)); g.setColour (Pal::text); g.drawFittedText (fxName (id), getLocalBounds().removeFromLeft (102), juce::Justification::centredLeft, 1, .8f); }
-    void resized() override { auto r = getLocalBounds().reduced (0, 2); r.removeFromLeft (104); remove.setBounds (r.removeFromRight (22)); r.removeFromRight (4); follow.setBounds (r.removeFromRight (82)); r.removeFromRight (6); amount.setBounds (r); }
-    App& app;
-    std::function<std::vector<Fx>&()> list;
-    int index, id = 0;
-    juce::Slider amount;
-    juce::ComboBox follow;
-    Btn remove { "x", "Enlever cet effet" };
-    std::function<void()> onLive;
-};
-
 class StylePage : public Page, private juce::Timer
 {
 public:
-    explicit StylePage (App& a) : Page (a), before (a), after (a)
+    explicit StylePage (App& a) : Page (a), before (a), after (a),
+        effects (a, [this] () -> std::vector<Fx>& { return fx(); }, [this] { app.remember(); }, [this] { app.changed(); }), catalogue (a)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &saveAs, &dice, &before, &after, &whole, &block, &add, &fxView, &redraw, &whole2 }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &saveAs, &dice, &before, &after, &whole, &block, &add, &back, &effects, &redraw, &whole2, &subject, &moment, &steady, &autoColour, &mood, &modelForce, &noModel }) addAndMakeVisible (c);
         list.setModel (&model); list.setRowHeight (30); list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         search.setTextToShowWhenEmpty ("Chercher un style", Pal::dim.withAlpha (.7f)); search.setIndents (8, 5); search.setFont (Pal::sans (13.5f)); search.onTextChange = [this] { refresh(); };
         for (int i = 0; i < numBlockTypes; ++i) addAndMakeVisible (recipes.add (new RecipeRow (a, i)));
@@ -965,21 +976,23 @@ public:
             auto& b = app.project.blocks[(size_t) i];
             if (! b.ownFx) { app.remember(); app.project.blocks[(size_t) i].fx = app.project.style.fx; app.project.blocks[(size_t) i].ownFx = true; app.changed(); } else refresh();
         };
-        add.onClick = [this]
+        add.onClick = [this] { catalogue.open (*this, fx(), [this] (int id) { app.remember(); fx().push_back ({ id, .5f, 0 }); app.changed(); }); };
+        back.onClick = [this] { const int i = here(); if (i < 0) return; app.remember(); app.project.blocks[(size_t) i].ownFx = false; ownBlock = false; app.changed(); };
+        effects.onLive = [this] { after.show (app.player.position(), true); };
+        for (auto& [b, flag] : { std::pair<Btn*, bool Project::*> { &subject, &Project::aimSubject }, { &moment, &Project::bestMoment }, { &steady, &Project::steadyAll } })
+            b->onClick = [this, f = flag] { app.remember(); app.project.*f = ! (app.project.*f); app.changed(); };
+        for (auto& [k, value] : { std::pair<Knurl*, float Project::*> { &autoColour, &Project::autoColour }, { &modelForce, &Project::modelAmount } })
         {
-            juce::PopupMenu m;
-            for (int i = 0; i < numFx; ++i) m.addItem (i + 1, fxName (i), std::none_of (fx().begin(), fx().end(), [i] (auto& f) { return f.id == i; }));
-            if (ownBlock) { m.addSeparator(); m.addItem (100, tr ("Ce bloc reprend les effets du clip")); }
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (add), [this] (int r)
-            {
-                if (r == 0) return;
-                app.remember();
-                if (r == 100) { const int i = here(); if (i >= 0) { app.project.blocks[(size_t) i].ownFx = false; ownBlock = false; } }
-                else fx().push_back ({ r - 1, .5f, 0 });
-                app.changed();
-            });
+            k->onLive = [this, f = value] (float v, bool start) { if (start) app.remember(); app.project.*f = v; after.show (app.player.position(), true); };
+            k->onEnd = [this] { app.changed(); };
+        }
+        autoColour.nameWidth = 104; modelForce.nameWidth = 44;
+        mood.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> (tr ("Une image dont tu aimes les couleurs"), juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) app.setModelPhoto (c.getResult()); });
         };
-        fxView.setViewedComponent (&fxBox, false); fxView.setScrollBarsShown (true, false); fxView.setScrollBarThickness (8);
+        noModel.onClick = [this] { app.remember(); app.project.modelPhoto.clear(); app.changed(); };
         whole2.setClickingTogglesState (true);
         whole2.onClick = [this] { app.remember(); app.project.wholePhotos = whole2.getToggleState(); app.changed(); };
         redraw.onClick = [this] { app.redrawAll(); go (2); };
@@ -996,7 +1009,7 @@ public:
         s.fx = f[(size_t) d.i ((int) f.size())].fx;
         for (auto& r : s.recipes) if (d.chance (.4f)) r = f[(size_t) d.i ((int) f.size())].recipes[&r - s.recipes];
         for (auto& k : s.knobs) k = juce::jlimit (0.0f, 1.0f, k + d.range (-.25f, .25f));
-        for (int k = 0; k < 2; ++k) { const int id = d.i (numFx); if (std::none_of (s.fx.begin(), s.fx.end(), [id] (auto& q) { return q.id == id; })) s.fx.push_back ({ id, d.range (.15f, .5f), d.i (3) }); }
+        for (int k = 0; k < 2; ++k) { const int id = d.i (numFx); if (std::none_of (s.fx.begin(), s.fx.end(), [id] (auto& q) { return q.id == id; })) if (id != fxStrobe) s.fx.push_back ({ id, d.range (.15f, .5f), d.i (numFollows) }); }
         s.name = "Style au hasard";
         s.factory = false;
         app.project.style = s;
@@ -1017,21 +1030,22 @@ public:
         block.setEnabled (b >= 0);
         block.setButtonText (b >= 0 ? "Ce bloc : " + blockName (app.project.blocks[(size_t) b].type).toLowerCase() : "Un bloc");
         shown = b;
-        rows.clear();
-        for (int i = 0; i < (int) fx().size(); ++i)
-        {
-            auto* r = rows.add (new FxRow (app, [this] () -> std::vector<Fx>& { return fx(); }, i));
-            r->onLive = [this] { after.show (app.player.position(), true); };
-            fxBox.addAndMakeVisible (r);
-        }
-        layoutFx();
+        effects.refresh();
+        back.setVisible (ownBlock);
+        subject.setToggleState (app.project.aimSubject, juce::dontSendNotification);
+        moment.setToggleState (app.project.bestMoment, juce::dontSendNotification);
+        steady.setToggleState (app.project.steadyAll, juce::dontSendNotification);
+        autoColour.set (app.project.autoColour);
+        modelForce.set (app.project.modelAmount);
+        const bool has = app.project.modelPhoto.isNotEmpty();
+        modelForce.setEnabled (has); noModel.setEnabled (has);
+        mood.setButtonText (has ? app.project.modelPhoto.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false) : tr ("Couleurs d'une image…"));
         redraw.setEnabled (app.canDraw());
         whole2.setToggleState (app.project.wholePhotos, juce::dontSendNotification);
         before.show (app.player.position(), true);
         after.show (app.player.position(), true);
         repaint();
     }
-    void layoutFx() { const int w = fxView.getWidth() - 10; fxBox.setSize (juce::jmax (10, w), juce::jmax (1, rows.size() * 28)); for (int i = 0; i < rows.size(); ++i) rows[i]->setBounds (0, i * 28, w, 26); }
     void timerCallback() override { if (! isShowing()) return; before.show (app.player.position()); after.show (app.player.position()); if (here() != shown && ! juce::Component::isMouseButtonDownAnywhere()) refresh(); }
     void resized() override
     {
@@ -1039,6 +1053,7 @@ public:
         a1 = r.removeFromLeft (232); r.removeFromLeft (gap);
         a3 = r.removeFromRight (380); r.removeFromRight (gap);
         a4 = r.removeFromBottom (136); r.removeFromBottom (gap);
+        a5 = r.removeFromBottom (96); r.removeFromBottom (gap);
         a2 = r;
         auto l = a1.reduced (10).withTrimmedTop (titleH - 8);
         search.setBounds (l.removeFromTop (28)); l.removeFromTop (8);
@@ -1060,9 +1075,19 @@ public:
         auto z = d.removeFromTop (bh);
         whole.setBounds (z.removeFromLeft (z.getWidth() / 2 - 3)); z.removeFromLeft (6); block.setBounds (z);
         d.removeFromTop (8);
-        add.setBounds (d.removeFromBottom (bh)); d.removeFromBottom (6);
-        fxView.setBounds (d);
-        layoutFx();
+        auto low = d.removeFromBottom (bh); d.removeFromBottom (6);
+        if (ownBlock) { back.setBounds (low.removeFromRight (low.getWidth() / 2 - 3)); low.removeFromRight (6); }
+        add.setBounds (low);
+        effects.setBounds (d);
+        auto u = a5.reduced (10).withTrimmedTop (titleH - 10);
+        auto u1 = u.removeFromTop (24); u.removeFromTop (6);
+        auto u2 = u.removeFromTop (24);
+        const int w3 = (u1.getWidth() - 12) / 3;
+        subject.setBounds (u1.removeFromLeft (w3)); u1.removeFromLeft (6); moment.setBounds (u1.removeFromLeft (w3)); u1.removeFromLeft (6); steady.setBounds (u1);
+        autoColour.setBounds (u2.removeFromLeft (u2.getWidth() * 42 / 100)); u2.removeFromLeft (10);
+        noModel.setBounds (u2.removeFromRight (24)); u2.removeFromRight (4);
+        modelForce.setBounds (u2.removeFromRight (u2.getWidth() / 2 - 4)); u2.removeFromRight (6);
+        mood.setBounds (u2);
     }
     void paint (juce::Graphics& g) override
     {
@@ -1070,6 +1095,7 @@ public:
         drawPanel (g, a2, "LA RECETTE : " + app.project.style.name, "le hasard tire dans ces plages");
         drawPanel (g, a3, "COULEUR ET EFFETS", tr ("au curseur, ") + clockText (app.player.position()));
         drawPanel (g, a4, tr ("RÉGLAGES GÉNÉRAUX"));
+        drawPanel (g, a5, "OUTILS AUTOMATIQUES", tr ("sujet et moment fort : au prochain tirage"));
         g.setFont (Pal::sans (11.5f)); g.setColour (Pal::dim);
         if (! recipes.isEmpty())
         {
@@ -1115,10 +1141,12 @@ private:
     juce::OwnedArray<Dial> dials;
     Btn saveAs { tr ("Enregistrer sous…") }, dice { "Style au hasard", tr ("Mélange les recettes et les effets") }, whole { "Tout le clip" }, block, add { "+ Ajouter un effet" }, redraw { "Tirer avec ce style" }, whole2 { tr ("Photos en hauteur\nentières"), tr ("Allumé : la photo entière, sur elle-même floutée. Éteint : elle remplit l'écran et la caméra la parcourt de haut en bas.") };
     Screen before, after;
-    juce::Viewport fxView;
-    juce::Component fxBox;
-    juce::OwnedArray<FxRow> rows;
-    juce::Rectangle<int> a1, a2, a3, a4, heads, names;
+    FxList effects;
+    FxCatalogue catalogue;
+    Btn back { "Comme le clip", tr ("Ce bloc reprend les effets de tout le clip") }, subject { "Viser le sujet", tr ("Les cadrages gardent les visages et les sujets dans l'image") }, moment { "Moment fort", tr ("Chaque vidéo démarre là où il se passe quelque chose") }, steady { tr ("Stabiliser les vidéos"), tr ("Enlève les tremblements partout. L'image est un peu resserrée.") },
+        mood { {}, tr ("Le clip prend l'ambiance de couleurs de cette image") }, noModel { "x", tr ("Oublier cette image") };
+    Knurl autoColour { "Correction auto", 0, 1, tr ("Rattrape les images trop sombres, trop claires ou trop colorées, dans tout le clip") }, modelForce { "Force", 0, 1 };
+    juce::Rectangle<int> a1, a2, a3, a4, a5, heads, names;
     bool ownBlock = false;
     int shown = -2;
 };

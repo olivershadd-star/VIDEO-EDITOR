@@ -19,34 +19,118 @@ juce::String cutName (int c)
     static const char* n[] { "libre", "au kick", "au temps", "à la mesure", "aux 4 mesures", "de plus en plus vite" };
     return tr (n[juce::jlimit (0, numCutOn - 1, c)]);
 }
-juce::String transitionName (int t)
+juce::String kindName (int k)
 {
-    static const char* n[] { "Coupe", "Fondu", "Flash", "Noir", "Glisse" };
-    return tr (n[juce::jlimit (0, numTransitions - 1, t)]);
+    static const char* n[] { "Coupe", "Fondu", "Lumière", "Noir", "Mouvement", "Signal" };
+    return tr (n[juce::jlimit (0, numKinds - 1, k)]);
+}
+struct Passage { const char* name; int kind; const char* help; };
+static const Passage passages[numTransitions] {
+    { "Coupe", pkCut, "D'une image à l'autre, net" },
+    { "Fondu", pkFade, "Une image se dissout dans l'autre" },
+    { "Flash blanc", pkLight, "L'image arrive dans un éclair" },
+    { "Passage au noir", pkBlack, "On s'éteint, puis on se rallume" },
+    { "Glissement", pkMove, "La nouvelle image pousse l'ancienne" },
+    { "Fondu par la lumière", pkFade, "Les zones claires passent en premier" },
+    { "Fondu flou", pkFade, "L'image perd le point, l'autre le retrouve" },
+    { "Surexposition", pkLight, "L'image brûle jusqu'au blanc" },
+    { "Flash rouge", pkLight, "Un éclair rouge" },
+    { "Traînée de lumière", pkLight, "Une barre lumineuse balaie l'écran et change l'image" },
+    { "Iris", pkBlack, "Un rond noir se ferme et se rouvre" },
+    { "Clignement", pkBlack, "Comme une paupière" },
+    { "Fouetté", pkMove, "La caméra file de côté à toute vitesse" },
+    { "Zoom traversant", pkMove, "On fonce dans l'image et on ressort dans l'autre" },
+    { "Vrille", pkMove, "L'image tourne sur elle-même" },
+    { "Balayage", pkMove, "Un bord doux traverse l'écran" },
+    { "Volets", pkMove, "L'image s'ouvre en bandes" },
+    { "Signal cassé", pkSignal, "Des blocs sautent d'une image à l'autre" },
+    { "Gros pixels", pkSignal, "L'image se décompose en carrés" },
+    { "Déchirure", pkSignal, "L'image se déchire en deux" },
+    { "Neige télé", pkSignal, "On perd le signal un instant" },
+    { "Coulure", pkSignal, "L'image fond vers le bas" },
+    { "Secousse", pkMove, "Un choc au moment de la coupe" } };
+juce::String transitionName (int t) { return tr (passages[juce::jlimit (0, numTransitions - 1, t)].name); }
+juce::String transitionHelp (int t) { return tr (passages[juce::jlimit (0, numTransitions - 1, t)].help); }
+int transitionKind (int t) { return passages[juce::jlimit (0, numTransitions - 1, t)].kind; }
+juce::String overlayName (int o)
+{
+    static const char* n[] { "Aucune", "En lumière", "En ombre", "Médaillon", "Mélange", "Différence", "Moitié-moitié" };
+    return tr (n[juce::jlimit (0, numOverlays - 1, o)]);
+}
+juce::String cutoutName (int c)
+{
+    static const char* n[] { "Pas de détourage", "Fond noir", "Fond flou", "Autre image derrière", "Silhouette remplie", "Sujet en couleur, fond gris" };
+    return tr (n[juce::jlimit (0, numCutouts - 1, c)]);
 }
 juce::String knobName (int k)
 {
     static const char* n[] { "HASARD", "VITESSE", "RETOURS", "TEXTE", "SUPERPOSER", "NOIR", "PHOTOS" };
     return n[juce::jlimit (0, numKnobs - 1, k)];
 }
-juce::String fxName (int f)
+static const FxInfo effects[numFx] {
+    { "Couleur commune", "Couleur", "Rapproche la lumière et la couleur de vidéos d'origines différentes", "Lumière visée", nullptr, .36f, 0 },
+    { "Noir et blanc", "Couleur", "Enlève la couleur", "Filtre bleu / rouge", nullptr, .5f, 0 },
+    { "Contraste", "Couleur", "Noirs plus noirs, blancs plus blancs", "Noirs décollés", nullptr, 0, 0 },
+    { "Teinte froide", "Couleur", "Tire l'image vers le bleu acier", nullptr, nullptr, 0, 0 },
+    { "Teinte rouge", "Couleur", "Tire l'image vers le rouge", nullptr, nullptr, 0, 0 },
+    { "Grain", "Matière", "Grain de pellicule, plus il monte plus l'image est sale", "Taille", "Grain coloré", 0, 0 },
+    { "Vieille cassette", "Signal", "Lignes d'écran et couleurs décalées", "Lignes", "Couleurs décalées", .5f, .5f },
+    { "Distorsion", "Signal", "Bandes d'image déplacées, comme un signal cassé", "Hauteur des bandes", "Vitesse", .3f, .5f },
+    { "Tremblement", "Mouvement", "L'image tremble", "Vitesse", nullptr, 1, 0 },
+    { "Zoom", "Mouvement", "L'image avance vers toi", "Progressif", nullptr, .5f, 0 },
+    { "Saccades", "Mouvement", "L'image se fige et repart", "Longueur", nullptr, .5f, 0 },
+    { "Traînées", "Mouvement", "L'image précédente reste et s'efface lentement", "Garder le clair", nullptr, 0, 0 },
+    { "Négatif", "Couleur", "Couleurs inversées", "Garder les couleurs", nullptr, 0, 0 },
+    { "Gros pixels", "Signal", "Image découpée en gros carrés", "Étirés", nullptr, 0, 0 },
+    { "Bords sombres", "Lumière", "Assombrit les bords", "Taille", nullptr, .5f, 0 },
+    { "Deux tons", "Couleur", "Les ombres d'une couleur, les lumières d'une autre", "Couleur des ombres", "Couleur des lumières", .6f, .08f },
+    { "Pellicule passée", "Couleur", "Vieille photo délavée, noirs laiteux", "Chaleur", nullptr, .6f, 0 },
+    { "Teinte au choix", "Couleur", "Toute l'image dans une seule couleur", "Couleur", nullptr, .75f, 0 },
+    { "Solarisation", "Couleur", "Les zones claires s'inversent, comme en labo photo", "Seuil", nullptr, .5f, 0 },
+    { "Affiche", "Dessin", "Peu de couleurs, en aplats", "Nombre de tons", nullptr, .3f, 0 },
+    { "Noir ou blanc", "Dessin", "Plus que deux tons : photocopie, pochoir", "Seuil", "Douceur", .45f, .15f },
+    { "Une seule couleur", "Couleur", "Garde une couleur, le reste devient gris", "Couleur gardée", "Largeur", 0, .3f },
+    { "Caméra thermique", "Couleur", "Chaud et froid en couleurs vives", "Palette", nullptr, 0, 0 },
+    { "Vision nocturne", "Couleur", "Vert, sale et bruité", "Bruit", nullptr, .4f, 0 },
+    { "Halo", "Lumière", "Les zones claires débordent", "Taille", "Seuil", .4f, .5f },
+    { "Flou doux", "Lumière", "L'image se voile", "Taille", nullptr, .3f, 0 },
+    { "Flou de filé", "Mouvement", "Traînée dans une direction", "Longueur", "Direction", .4f, 0 },
+    { "Flou d'explosion", "Mouvement", "Tout part du centre", "Longueur", nullptr, .4f, 0 },
+    { "Netteté dure", "Matière", "Détails durcis, presque métalliques", "Finesse", nullptr, .3f, 0 },
+    { "Contours", "Dessin", "Ne garde que le tracé", "Fond d'origine", "Couleur du trait", 0, 0 },
+    { "Relief", "Dessin", "Image gravée dans le métal", "Direction", nullptr, .35f, 0 },
+    { "Couleurs décalées", "Signal", "Le rouge et le bleu se séparent", "Écart", "Direction", .35f, 0 },
+    { "Ondulation", "Déformation", "L'image ondule comme de l'eau", "Taille des vagues", "Vitesse", .4f, .4f },
+    { "Miroir", "Déformation", "Une moitié se reflète dans l'autre", "Sens", nullptr, 0, 0 },
+    { "Kaléidoscope", "Déformation", "L'image se répète en étoile", "Branches", "Rotation", .35f, .3f },
+    { "Loupe", "Déformation", "Bombe ou creuse l'image", "Creuser / bomber", nullptr, .9f, 0 },
+    { "Tunnel", "Déformation", "L'image se répète en s'enfonçant", "Vitesse", "Vrille", .4f, .5f },
+    { "Rotation", "Déformation", "L'image penche ou tourne", "Vitesse", nullptr, 0, 0 },
+    { "Mosaïque", "Déformation", "La même image en plusieurs cases", "Nombre de cases", "Retournées", .2f, 0 },
+    { "Blocs cassés", "Signal", "Des carrés de l'image sautent ailleurs", "Taille", "Fréquence", .4f, .5f },
+    { "Pixels coulés", "Signal", "Les zones claires s'étirent en traînées", "Seuil", "Vertical", .5f, 0 },
+    { "Points d'imprimerie", "Dessin", "Trame de journal", "Taille", "En couleur", .3f, 0 },
+    { "Vieil ordinateur", "Dessin", "Quelques tons en pointillés", "Nombre de tons", "Taille", 0, .2f },
+    { "Rayures et poussières", "Matière", "Pellicule abîmée", "Rayures", "Poussières", .5f, .5f },
+    { "Fuite de lumière", "Lumière", "Lueur colorée qui passe sur l'image", "Couleur", "Vitesse", .06f, .4f },
+    { "Stroboscope", "Lumière", "L'image clignote", "Vitesse", "Noir / blanc", .5f, 0 },
+    { "Bandes de cinéma", "Dessin", "Bandes noires en haut et en bas", "Hauteur", nullptr, .5f, 0 },
+    { "Brume", "Matière", "Nappes de fumée qui dérivent", "Épaisseur", "Vitesse", .5f, .3f },
+    { "Neige télé", "Signal", "Parasites sur l'image", "Taille", nullptr, .3f, 0 },
+    { "Lignes entrelacées", "Signal", "Une ligne sur deux est en retard", "Écart", nullptr, .4f, 0 } };
+const FxInfo& fxInfo (int f) { return effects[juce::jlimit (0, numFx - 1, f)]; }
+juce::StringArray fxFamilies()
 {
-    static const char* n[] { "Couleur commune", "Noir et blanc", "Contraste", "Teinte froide", "Teinte rouge", "Grain", "Vieille cassette",
-                             "Distorsion", "Tremblement", "Zoom", "Saccades", "Traînées", "Négatif", "Gros pixels", "Bords sombres" };
-    return tr (n[juce::jlimit (0, numFx - 1, f)]);
+    juce::StringArray r;
+    for (auto& e : effects) r.addIfNotAlreadyThere (tr (e.family));
+    return r;
 }
-juce::String fxHelp (int f)
-{
-    static const char* n[] { "Rapproche la lumière et la couleur de vidéos d'origines différentes", "Enlève la couleur", "Noirs plus noirs, blancs plus blancs",
-                             "Tire l'image vers le bleu acier", "Tire l'image vers le rouge", "Grain de pellicule, plus il monte plus l'image est sale",
-                             "Lignes d'écran et couleurs décalées", "Bandes d'image déplacées, comme un signal cassé", "L'image tremble", "L'image avance vers toi",
-                             "L'image se fige et repart", "L'image précédente reste et s'efface lentement", "Couleurs inversées", "Image découpée en gros carrés", "Assombrit les bords" };
-    return tr (n[juce::jlimit (0, numFx - 1, f)]);
-}
+juce::String fxName (int f) { return tr (fxInfo (f).name); }
+juce::String fxHelp (int f) { return tr (fxInfo (f).help); }
 juce::String followName (int f)
 {
-    static const char* n[] { "fixe", "kick", "intensité" };
-    return tr (n[juce::jlimit (0, 2, f)]);
+    static const char* n[] { "fixe", "kick", "intensité", "basses", "aigus" };
+    return tr (n[juce::jlimit (0, numFollows - 1, f)]);
 }
 
 //==============================================================================
@@ -85,7 +169,13 @@ template <typename C, typename F> static juce::var list (const C& c, F f)
 static float num (const juce::var& v, const char* k, double d) { return v.hasProperty (k) ? (float) (double) v[k] : (float) d; }
 static int whole (const juce::var& v, const char* k, int d) { return v.hasProperty (k) ? (int) v[k] : d; }
 
-static juce::var fxToVar (const std::vector<Fx>& f) { return list (f, [] (const Fx& x) { return obj ({ { "id", x.id }, { "force", x.amount }, { "suit", x.follow } }); }); }
+static juce::var fxToVar (const std::vector<Fx>& f) { return list (f, [] (const Fx& x) { return obj ({ { "id", x.id }, { "force", x.amount }, { "suit", x.follow }, { "a", x.a }, { "b", x.b }, { "eteint", x.off } }); }); }
+// La 0.1 appliquait toujours les effets dans le meme ordre : on le garde pour ses projets
+static void sortFx (std::vector<Fx>& f)
+{
+    auto rank = [] (int id) { return id == fxTrails ? 1 : (id == fxPixels ? 2 : (id == fxGrain || id == fxLines || id == fxVignette ? 3 : 0)); };
+    std::stable_sort (f.begin(), f.end(), [&] (auto& a, auto& b) { return rank (a.id) < rank (b.id); });
+}
 static std::vector<Fx> fxFromVar (const juce::var& v)
 {
     std::vector<Fx> r;
@@ -93,9 +183,26 @@ static std::vector<Fx> fxFromVar (const juce::var& v)
         for (auto& x : *a)
         {
             const int id = whole (x, "id", -1);
-            if (juce::isPositiveAndBelow (id, (int) numFx)) r.push_back ({ id, juce::jlimit (0.0f, 1.0f, num (x, "force", 0)), juce::jlimit (0, 2, whole (x, "suit", 0)) });
+            if (juce::isPositiveAndBelow (id, (int) numFx)) r.push_back ({ id, juce::jlimit (0.0f, 1.0f, num (x, "force", 0)), juce::jlimit (0, numFollows - 1, whole (x, "suit", 0)), juce::jlimit (-1.0f, 1.0f, num (x, "a", -1)), juce::jlimit (-1.0f, 1.0f, num (x, "b", -1)), (bool) x["eteint"] });
         }
+    if (auto* a = v.getArray(); a && ! a->isEmpty() && ! (*a)[0].hasProperty ("a")) sortFx (r);
     return r;
+}
+
+juce::var Touch::toVar() const
+{
+    if (*this == Touch()) return {};
+    return obj ({ { "zoom", zoom }, { "x", x }, { "y", y }, { "angle", angle }, { "lumiere", light }, { "contraste", contrast }, { "ombres", shadows }, { "clairs", highlights }, { "saturation", saturation },
+                  { "chaleur", warmth }, { "teinte", tint }, { "nettete", sharp }, { "flou", blur }, { "retourne", flip }, { "stable", steady }, { "auto", autoColour }, { "detourage", cutout } });
+}
+Touch Touch::fromVar (const juce::var& v)
+{
+    Touch t;
+    auto g = [&] (const char* k, float lo = -1) { return juce::jlimit (lo, 1.0f, num (v, k, 0)); };
+    t.zoom = g ("zoom", 0); t.x = g ("x"); t.y = g ("y"); t.angle = g ("angle"); t.light = g ("lumiere"); t.contrast = g ("contraste"); t.shadows = g ("ombres"); t.highlights = g ("clairs"); t.saturation = g ("saturation");
+    t.warmth = g ("chaleur"); t.tint = g ("teinte"); t.sharp = g ("nettete", 0); t.blur = g ("flou", 0); t.flip = (bool) v["retourne"]; t.steady = (bool) v["stable"]; t.autoColour = (bool) v["auto"];
+    t.cutout = juce::jlimit (0, numCutouts - 1, whole (v, "detourage", 0));
+    return t;
 }
 
 juce::var Style::toVar() const
@@ -124,8 +231,9 @@ Style Style::fromVar (const juce::var& v)
             r.maxS = juce::jlimit (r.minS, 60.0f, num (x, "max", 4));
             r.cut = juce::jlimit (0, numCutOn - 1, whole (x, "coupe", cutBar));
             r.motion = num (x, "energie", 0.5);
+            for (auto& k : r.weights) k = 0;          // un style de la 0.1 n'a pas de passages Signal
             if (auto* w = x["passages"].getArray())
-                for (int k = 0; k < juce::jmin (w->size(), (int) numTransitions); ++k) r.weights[k] = juce::jmax (0.0f, (float) (double) w->getReference (k));
+                for (int k = 0; k < juce::jmin (w->size(), (int) numKinds); ++k) r.weights[k] = juce::jmax (0.0f, (float) (double) w->getReference (k));
         }
     if (auto* a = v["potards"].getArray())
         for (int i = 0; i < juce::jmin (a->size(), (int) numKnobs); ++i) s.knobs[i] = juce::jlimit (0.0f, 1.0f, (float) (double) a->getReference (i));
@@ -136,7 +244,7 @@ Style Style::fromVar (const juce::var& v)
 //============================================================================== styles d'origine
 std::vector<Style> factoryStyles()
 {
-    // duree mini, maxi, coupe, { coupe, fondu, flash, noir, glisse }, energie voulue
+    // duree mini, maxi, coupe, { coupe, fondu, lumiere, noir, mouvement, signal }, energie voulue
     auto r = [] (float a, float b, int c, std::initializer_list<float> w, float m)
     {
         Recipe x;
@@ -154,6 +262,7 @@ std::vector<Style> factoryStyles()
         i = 0;
         for (auto k : ks) s.knobs[i++] = k;
         s.fx = std::move (fx);
+        if (std::all_of (s.fx.begin(), s.fx.end(), [] (auto& f) { return f.id <= fxVignette; })) sortFx (s.fx);      // les styles de la 0.1 gardent leur rendu
         s.factory = true;
         return s;
     };
@@ -195,6 +304,33 @@ std::vector<Style> factoryStyles()
           r (2, 5, cutBar, { 3, 2, 0, 0, 0 }, .4f), r (4, 10, cutFourBars, { 0, 3, 0, 2, 0 }, .2f) },
         { .35f, .5f, .45f, 1.f, .35f, .15f },
         { { fxUnify, .5f, 0 }, { fxRed, .4f, 0 }, { fxContrast, .6f, 0 }, { fxLines, .35f, 0 }, { fxShake, .3f, 1 }, { fxGrain, .35f, 0 }, { fxVignette, .4f, 0 } }));
+    v.push_back (make ("Signal perdu",
+        { r (2, 6, cutBar, { 2, 1, 0, 1, 0, 3 }, .3f), r (1, 4, cutBeat, { 4, 0, 0, 0, 0, 3 }, .5f), r (.3f, 2, cutAccelerate, { 4, 0, 0, 0, 1, 3 }, .7f),
+          r (.2f, 1.4f, cutKick, { 5, 0, 1, 0, 1, 4 }, .9f), r (.15f, 1, cutKick, { 5, 0, 1, 0, 1, 5 }, 1.f), r (3, 9, cutFree, { 0, 2, 0, 2, 0, 3 }, .2f),
+          r (1, 4, cutBar, { 3, 0, 0, 0, 1, 2 }, .5f), r (2, 7, cutBar, { 0, 1, 0, 2, 0, 3 }, .2f) },
+        { .6f, .55f, .35f, .7f, .35f, .2f },
+        { { fxUnify, .5f, 0 }, { fxLines, .5f, 0 }, { fxSplit, .5f, 1 }, { fxBroken, .5f, 4 }, { fxSort, .4f, 2 }, { fxSnow, .15f, 4 }, { fxContrast, .4f, 0 } }));
+    v.push_back (make ("Photocopie",
+        { r (3, 7, cutBar, { 3, 1, 0, 1, 0, 0 }, .3f), r (1.5f, 4, cutBar, { 5, 0, 0, 0, 0, 0 }, .5f), r (.5f, 2, cutAccelerate, { 6, 0, 1, 0, 0, 0 }, .7f),
+          r (.3f, 1.2f, cutBeat, { 6, 0, 2, 0, 1, 0 }, .9f), r (.2f, 1, cutKick, { 6, 0, 2, 0, 1, 0 }, 1.f), r (4, 9, cutFree, { 1, 2, 0, 2, 0, 0 }, .2f),
+          r (2, 5, cutBar, { 3, 1, 0, 0, 0, 0 }, .4f), r (3, 8, cutBar, { 1, 1, 0, 3, 0, 0 }, .2f) },
+        { .4f, .55f, .5f, .8f, .2f, .15f },
+        { { fxUnify, .7f, 0 }, { fxThreshold, .75f, 0, .42f, .25f }, { fxDots, .35f, 2 }, { fxShake, .25f, 1 }, { fxGrain, .35f, 0 }, { fxScratch, .4f, 0 } }));
+    v.push_back (make ("Fièvre",
+        { r (4, 10, cutFourBars, { 0, 4, 1, 1, 0, 0 }, .2f), r (2, 6, cutBar, { 2, 3, 1, 0, 1, 0 }, .4f), r (.6f, 3, cutAccelerate, { 3, 1, 2, 0, 2, 0 }, .7f),
+          r (.4f, 1.8f, cutBeat, { 4, 1, 2, 0, 3, 0 }, .8f), r (.3f, 1.4f, cutKick, { 4, 0, 3, 0, 3, 0 }, .9f), r (6, 14, cutFree, { 0, 5, 1, 1, 0, 0 }, .1f),
+          r (3, 7, cutBar, { 1, 3, 1, 0, 1, 0 }, .3f), r (5, 12, cutFourBars, { 0, 4, 0, 2, 0, 0 }, .1f) },
+        { .5f, .4f, .5f, .7f, .7f, .1f },
+        { { fxUnify, .5f, 0 }, { fxDuo, .5f, 0, .78f, .03f }, { fxGlow, .5f, 1 }, { fxWave, .3f, 2 }, { fxTrails, .5f, 0, 1, -1 }, { fxLeak, .4f, 3 }, { fxVignette, .4f, 0 } }));
+    v.push_back (make ("Kaléido noir",
+        { r (4, 9, cutFourBars, { 0, 4, 0, 2, 0, 0 }, .2f), r (2, 6, cutBar, { 2, 3, 0, 0, 1, 0 }, .4f), r (.6f, 3, cutAccelerate, { 3, 1, 1, 0, 2, 0 }, .7f),
+          r (.5f, 2, cutBeat, { 4, 1, 1, 0, 3, 0 }, .8f), r (.4f, 1.6f, cutBeat, { 4, 0, 2, 0, 3, 0 }, .9f), r (6, 14, cutFree, { 0, 4, 0, 2, 0, 0 }, .15f),
+          r (3, 7, cutBar, { 1, 3, 0, 0, 1, 0 }, .4f), r (5, 10, cutFourBars, { 0, 3, 0, 3, 0, 0 }, .2f) },
+        { .4f, .4f, .7f, .5f, .5f, .2f },
+        { { fxUnify, .6f, 0 }, { fxKaleido, .9f, 2, .3f, .35f }, { fxBW, .8f, 0 }, { fxContrast, .7f, 0 }, { fxGlow, .4f, 1 }, { fxVignette, .6f, 0 } }));
+    // les premiers styles recoivent un soupcon de passages Signal dans leurs moments forts
+    for (auto& [style, much] : { std::pair<int, float> { 0, 1.5f }, { 4, 2.5f }, { 5, 0.8f } })
+        for (int b : { bRise, bChorus, bDrop }) v[(size_t) style].recipes[b].weights[pkSignal] = much;
     return v;
 }
 
@@ -218,11 +354,39 @@ float Project::kickAt (double t) const
     return (float) std::exp (-d / 0.12);
 }
 
+float Project::followAt (int follow, double t) const
+{
+    if (follow == 1) return kickAt (t);
+    if (follow == 2) { const int b = blockAt (t); return juce::jlimit (0.0f, 1.0f, ((b >= 0 ? blocks[(size_t) b].intensity : 0.5f) - 0.2f) * 1.25f); }
+    if (follow == 3 || follow == 4)
+    {
+        const auto& v = follow == 3 ? bass : treble;
+        const auto i = (size_t) juce::jmax (0, (int) (t * fps + 0.001));
+        return i < v.size() ? v[i] : 0.0f;
+    }
+    return 1.0f;
+}
+
+static juce::String bytes (const std::vector<float>& v)
+{
+    juce::MemoryBlock w (v.size());
+    for (size_t i = 0; i < v.size(); ++i) w[i] = (char) (juce::uint8) juce::jlimit (0, 255, (int) std::lround (v[i] * 255.0f));
+    return juce::Base64::toBase64 (w.getData(), w.getSize());
+}
+static std::vector<float> floats (const juce::var& v)
+{
+    std::vector<float> r;
+    juce::MemoryOutputStream m;
+    if (juce::Base64::convertFromBase64 (m, v.toString()))
+        for (size_t i = 0; i < m.getDataSize(); ++i) r.push_back ((float) static_cast<const juce::uint8*> (m.getData())[i] / 255.0f);
+    return r;
+}
+
 static juce::var clipToVar (const Clip& c)
 {
     return obj ({ { "a", c.f0 }, { "b", c.f1 }, { "plan", c.shot }, { "depart", c.offset }, { "vitesse", c.speed }, { "arriere", c.reverse }, { "miroir", c.mirror },
                   { "zoom", c.zoom }, { "passage", c.transition }, { "passageDuree", c.transitionFrames }, { "dessus", c.overlay }, { "dessusPlan", c.overlayShot },
-                  { "dessusDepart", c.overlayOffset }, { "dessusForce", c.overlayAmount }, { "verrou", c.locked }, { "raison", c.why }, { "camera", c.move }, { "cameraForce", c.moveAmount }, { "viseX", c.aimX }, { "viseY", c.aimY } });
+                  { "dessusDepart", c.overlayOffset }, { "dessusForce", c.overlayAmount }, { "verrou", c.locked }, { "raison", c.why }, { "camera", c.move }, { "cameraForce", c.moveAmount }, { "viseX", c.aimX }, { "viseY", c.aimY }, { "fige", c.freeze }, { "passageChoisi", c.passageByHand }, { "retouche", c.touch.toVar() }, { "effetsPropres", c.ownFx }, { "effets", fxToVar (c.fx) } });
 }
 static Clip clipFromVar (const juce::var& v)
 {
@@ -230,7 +394,9 @@ static Clip clipFromVar (const juce::var& v)
     c.f0 = whole (v, "a", 0); c.f1 = whole (v, "b", 0); c.shot = whole (v, "plan", -1); c.offset = whole (v, "depart", 0);
     c.speed = juce::jlimit (0.1f, 8.0f, num (v, "vitesse", 1)); c.reverse = (bool) v["arriere"]; c.mirror = (bool) v["miroir"]; c.zoom = juce::jlimit (1.0f, 4.0f, num (v, "zoom", 1));
     c.transition = juce::jlimit (0, numTransitions - 1, whole (v, "passage", 0)); c.transitionFrames = juce::jmax (0, whole (v, "passageDuree", 0));
-    c.overlay = juce::jlimit (0, 3, whole (v, "dessus", 0)); c.overlayShot = whole (v, "dessusPlan", -1); c.overlayOffset = whole (v, "dessusDepart", 0);
+    c.overlay = juce::jlimit (0, numOverlays - 1, whole (v, "dessus", 0)); c.freeze = (bool) v["fige"]; c.passageByHand = (bool) v["passageChoisi"]; c.touch = Touch::fromVar (v["retouche"]); c.ownFx = (bool) v["effetsPropres"]; c.fx = fxFromVar (v["effets"]);
+    if (! v.hasProperty ("fige") && c.move == mvNone) c.aimX = c.aimY = 0;      // une video de la 0.1 ne visait rien
+    c.overlayShot = whole (v, "dessusPlan", -1); c.overlayOffset = whole (v, "dessusDepart", 0);
     c.move = juce::jlimit (0, numMoves - 1, whole (v, "camera", 0)); c.moveAmount = juce::jlimit (0.0f, 1.0f, num (v, "cameraForce", 0)); c.aimX = juce::jlimit (-1.0f, 1.0f, num (v, "viseX", 0)); c.aimY = juce::jlimit (-1.0f, 1.0f, num (v, "viseY", 0));
     c.overlayAmount = num (v, "dessusForce", 0); c.locked = (bool) v["verrou"]; c.why = v["raison"].toString();
     return c;
@@ -245,7 +411,9 @@ juce::var Project::toVar() const
                   { "kicks", list (kicks, same) }, { "onde", juce::Base64::toBase64 (w.getData(), w.getSize()) },
                   { "blocs", list (blocks, [] (const Block& b) { return obj ({ { "a", b.t0 }, { "b", b.t1 }, { "type", b.type }, { "intensite", b.intensity }, { "effetsPropres", b.ownFx }, { "effets", fxToVar (b.fx) } }); }) },
                   { "texte", list (lines, [] (const Line& l) { return obj ({ { "t", l.text }, { "a", l.t0 }, { "b", l.t1 }, { "plan", l.shot }, { "famille", l.family } }); }) },
-                  { "style", style.toVar() }, { "actuelle", current }, { "afficheTexte", showText }, { "photosEntieres", wholePhotos }, { "jetes", list (thrown, same) },
+                  { "style", style.toVar() }, { "actuelle", current }, { "afficheTexte", showText }, { "photosEntieres", wholePhotos }, { "basses", bytes (bass) }, { "aigus", bytes (treble) },
+                  { "couleurAuto", autoColour }, { "viseSujet", aimSubject }, { "momentFort", bestMoment }, { "stableTout", steadyAll }, { "modele", modelPhoto }, { "modeleForce", modelAmount },
+                  { "modeleCouleurs", juce::Array<juce::var> { modelMean[0], modelMean[1], modelMean[2], modelDev[0], modelDev[1], modelDev[2] } }, { "jetes", list (thrown, same) },
                   { "versions", list (versions, [] (const Version& x) { return obj ({ { "nom", x.name }, { "tirage", x.seed }, { "caractere", x.flavour }, { "gardee", x.kept }, { "plans", list (x.clips, clipToVar) } }); }) } });
 }
 
@@ -260,6 +428,13 @@ Project Project::fromVar (const juce::var& v)
     p.barPhase = whole (v, "mesure", 0);
     p.showText = v.hasProperty ("afficheTexte") ? (bool) v["afficheTexte"] : true;
     p.wholePhotos = v.hasProperty ("photosEntieres") ? (bool) v["photosEntieres"] : true;
+    p.bass = floats (v["basses"]); p.treble = floats (v["aigus"]);
+    p.autoColour = juce::jlimit (0.0f, 1.0f, num (v, "couleurAuto", 0));
+    p.aimSubject = v.hasProperty ("viseSujet") ? (bool) v["viseSujet"] : true;
+    p.bestMoment = v.hasProperty ("momentFort") ? (bool) v["momentFort"] : true;
+    p.steadyAll = (bool) v["stableTout"];
+    p.modelPhoto = v["modele"].toString(); p.modelAmount = juce::jlimit (0.0f, 1.0f, num (v, "modeleForce", 0));
+    if (auto* m = v["modeleCouleurs"].getArray(); m && m->size() == 6) for (int i = 0; i < 3; ++i) { p.modelMean[i] = (float) (double) (*m)[i]; p.modelDev[i] = (float) (double) (*m)[i + 3]; }
     p.current = whole (v, "actuelle", 0);
     if (auto* a = v["kicks"].getArray()) for (auto& x : *a) p.kicks.push_back ((double) x);
     juce::MemoryOutputStream m;

@@ -15,14 +15,17 @@ Prends le fichier **Picture-Forge-…-Windows.zip**, décompresse-le en entier, 
 1. **Banque.** Tu déposes tes vidéos et tes photos, même en vrac. Les vidéos sont coupées en plans, et une IA qui tourne sur ton PC forme les familles d'images toute seule. Tu cherches avec tes mots : « un visage dans le noir ».
 2. **Morceau.** Le programme trouve le tempo, les kicks et les blocs (intro, couplet, refrain, drop, break…). Tu colles ton texte et tu le cales avec la barre d'espace. Chaque phrase appelle ses images.
 3. **Montage.** Il tire trois versions. Tu gardes, tu jettes, tu verrouilles, tu relances. Les photos sont mises en mouvement : zooms, glissements, secousses au kick, rafales.
-4. **Style.** Six styles d'origine, quinze effets qui peuvent suivre le kick, et tes propres recettes.
-5. **Rendu.** Le clip final est calculé en 1080p depuis tes fichiers d'origine, avec ton morceau. Un clip entier rien qu'avec des photos, c'est possible.
+4. **Retouche.** Chaque plan se règle à la main : cadre, vitesse, couleur, superposition, détourage, passage, effets.
+5. **Style.** Dix styles d'origine, cinquante effets qui peuvent suivre le kick, les basses ou les aigus, vingt-trois passages, et tes propres recettes.
+6. **Rendu.** Le clip final est calculé en 1080p depuis tes fichiers d'origine, avec ton morceau. Un clip entier rien qu'avec des photos, c'est possible.
 
 | Banque | Morceau |
 |---|---|
 | ![Banque](docs/ecran-1.png) | ![Morceau](docs/ecran-2.png) |
 | **Style** | **Rendu** |
 | ![Style](docs/ecran-4.png) | ![Rendu](docs/ecran-5.png) |
+
+![Le catalogue d'effets](docs/catalogue.png)
 
 *Images d'exemple dessinées pour l'occasion.*
 
@@ -36,7 +39,7 @@ Prends le fichier **Picture-Forge-…-Windows.zip**, décompresse-le en entier, 
 
 ## Licence
 
-Picture Forge est libre (AGPL-3.0). Il s'appuie sur JUCE, FFmpeg, ONNX Runtime et CLIP : détails dans [LICENCES_TIERS.md](LICENCES_TIERS.md).
+Picture Forge est libre (AGPL-3.0). Il s'appuie sur JUCE, FFmpeg, ONNX Runtime, CLIP, YuNet et U²-Net : détails dans [LICENCES_TIERS.md](LICENCES_TIERS.md).
 
 <details><summary>Pour compiler soi-même</summary>
 
