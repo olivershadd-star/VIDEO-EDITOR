@@ -19,12 +19,13 @@ public:
     static juce::String flavourName (int);
 
 private:
-    struct Cell { int f0, f1; int line = -1; bool fixed = false; Clip clip; };
+    struct Cell { int f0, f1; int line = -1; bool fixed = false; Clip clip; bool burst = false; };
     struct Memory { std::map<int, int> last, uses; };
-    struct Pool { std::vector<const Shot*> shots; std::vector<float> energy; float longest = 0; };
+    struct Pool { std::vector<const Shot*> shots; std::vector<float> energy; float longest = 0, longestFilm = 0; int photos = 0; };
     Pool pool() const;
     std::vector<float> scores (const Pool&, int f0, int f1, const juce::String& phrase, const Shot* before, const Shot* after, const Memory&, const float* knobs) const;
     int pick (const Pool&, const std::vector<float>&, float randomness, Dice&) const;
+    void film (Clip&, const Shot&, Dice&) const;                  // choisit le mouvement de camera d'une photo
     int nextCut (int from, int limit, const float* knobs, Dice&) const;
     void dress (std::vector<Clip>&, int first, int last, const float* knobs, const Pool&, Dice&) const;
     int lineAt (int frame) const;

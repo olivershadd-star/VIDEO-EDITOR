@@ -23,6 +23,12 @@ juce::String frameFilter (const Video&, int w, int h);
 
 void prepareAi (Ai&);     // charge l'IA et son vocabulaire (a appeler hors du fil principal)
 
+// Photos : lecture de n'importe quel format, a la bonne taille pour un ecran w x h, redressee.
+bool readPhoto (const juce::File&, int w, int h, Frame& out, juce::String& error);
+// Photo en hauteur posee entiere sur elle-meme floutee ; les autres sont rendues telles quelles.
+void photoCanvas (Frame&, int w, int h, bool whole);
+Frame resized (const Frame&, juce::Rectangle<int> part, int w, int h);
+
 struct ImportResult
 {
     Video video;
@@ -59,6 +65,7 @@ public:
 
     int newVideoId() { return nextVideo++; }
     void add (ImportResult&&);
+    void addMany (std::vector<ImportResult>&&);
     void removeVideo (int id);
     void sortIntoFamilies (bool everything);
     int createFamily (const juce::String& name);
@@ -99,7 +106,10 @@ public:
     State state() const;
     bool busy() const { return working; }
     static ImportResult read (const juce::File&, int id, const juce::File& bankFolder, Ai&, const std::function<bool (float)>& progress);
+    static ImportResult readStill (const juce::File&, int id, const juce::File& bankFolder, Ai&);
     static bool isVideo (const juce::File&);
+    static bool isPhoto (const juce::File&);
+    static bool accepts (const juce::File& f) { return isVideo (f) || isPhoto (f); }
 
 private:
     void run() override;

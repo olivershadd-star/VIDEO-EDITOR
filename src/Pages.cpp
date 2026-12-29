@@ -83,15 +83,18 @@ class BankPage : public Page, private juce::Timer
 public:
     explicit BankPage (App& a) : Page (a), list (a), grid (a), play (a)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &listView, &gridView, &search, &play, &dark, &calm, &wild, &fresh, &verify, &rejected, &addFamily, &sort, &addFiles, &addFolder, &pause, &stop, &find, &family, &heart, &reject, &original })
+        for (auto* c : std::initializer_list<juce::Component*> { &listView, &gridView, &search, &play, &dark, &calm, &wild, &fresh, &onlyFilms, &onlyPhotos, &verify, &rejected, &addFamily, &sort, &addFiles, &addFolder, &pause, &stop, &find, &family, &heart, &reject, &original })
             addAndMakeVisible (c);
         listView.setViewedComponent (&list, false); listView.setScrollBarsShown (true, false); listView.setScrollBarThickness (8);
         gridView.setViewedComponent (&grid, false); gridView.setScrollBarsShown (true, false); gridView.setScrollBarThickness (10);
-        search.setTextToShowWhenEmpty (tr ("Chercher avec tes mots : un visage dans le noir, de l'eau qui coule…"), Pal::dim.withAlpha (.7f));
+        search.setTextToShowWhenEmpty (tr ("Chercher avec tes mots : un visage dans le noir…"), Pal::dim.withAlpha (.7f));
         search.setFont (Pal::sans (15)); search.setIndents (10, 6);
         search.onTextChange = [this] { startTimer (350); };
         search.onEscapeKey = [this] { search.clear(); show(); };
         for (auto* b : { &dark, &calm, &wild, &fresh }) { b->setClickingTogglesState (true); b->onClick = [this] { show(); }; }
+        onlyFilms.setClickingTogglesState (true); onlyPhotos.setClickingTogglesState (true);
+        onlyFilms.onClick = [this] { if (onlyFilms.getToggleState()) onlyPhotos.setToggleState (false, juce::dontSendNotification); show(); };
+        onlyPhotos.onClick = [this] { if (onlyPhotos.getToggleState()) onlyFilms.setToggleState (false, juce::dontSendNotification); show(); };
         list.onPick = [this] { show(); };
         list.onMenu = [this] (int id, juce::Point<int>) { familyMenu (id); };
         grid.onPick = [this] (int id) { app.selectedShot = id; details(); };
@@ -111,9 +114,9 @@ public:
         stop.onClick = [this] { app.importer.cancel(); };
         find.onClick = [this]
         {
-            chooser = std::make_unique<juce::FileChooser> (tr ("Dans quel dossier sont les vidéos ?"), juce::File::getSpecialLocation (juce::File::userHomeDirectory));
+            chooser = std::make_unique<juce::FileChooser> (tr ("Dans quel dossier sont les fichiers ?"), juce::File::getSpecialLocation (juce::File::userHomeDirectory));
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
-            { if (c.getResult().isDirectory()) { const int n = app.bank.relink (c.getResult()); app.say (juce::String (n) + tr (" vidéo(s) retrouvée(s)")); refresh(); } });
+            { if (c.getResult().isDirectory()) { const int n = app.bank.relink (c.getResult()); app.say (juce::String (n) + tr (" fichier(s) retrouvé(s)")); refresh(); } });
         };
         family.onChange = [this] { if (app.selectedShot >= 0 && family.getSelectedId() > 0) { const auto* s = app.bank.shot (app.selectedShot); if (s && s->family != family.getSelectedId() - 1) app.bank.moveShot (app.selectedShot, family.getSelectedId() - 1); } };
         family.setTextWhenNothingSelected (tr ("Ranger dans…"));
@@ -133,8 +136,8 @@ public:
     }
     void choose (bool folder)
     {
-        chooser = std::make_unique<juce::FileChooser> (folder ? tr ("Choisis un dossier de vidéos") : tr ("Choisis des vidéos"), juce::File::getSpecialLocation (juce::File::userMoviesDirectory),
-                                                       folder ? juce::String() : juce::String ("*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.mpg;*.mpeg;*.mts;*.m2ts;*.ts;*.ogv;*.3gp;*.gif"));
+        chooser = std::make_unique<juce::FileChooser> (folder ? tr ("Choisis un dossier de vidéos et de photos") : tr ("Choisis des vidéos et des photos"), juce::File::getSpecialLocation (juce::File::userMoviesDirectory),
+                                                       folder ? juce::String() : juce::String ("*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.mpg;*.mpeg;*.mts;*.m2ts;*.ts;*.ogv;*.3gp;*.gif;*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.avif"));
         chooser->launchAsync (juce::FileBrowserComponent::openMode | (folder ? juce::FileBrowserComponent::canSelectDirectories : (juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems)),
                               [this] (const juce::FileChooser& c) { juce::StringArray f; for (auto& x : c.getResults()) f.add (x.getFullPathName()); app.importer.add (f); });
     }
@@ -160,7 +163,7 @@ public:
         m.addItem (1, s->favourite ? tr ("Enlever le coup de cœur") : tr ("Coup de cœur"));
         m.addItem (2, s->status == Status::rejected ? "Reprendre ce plan" : tr ("Écarter ce plan"));
         m.addSeparator();
-        m.addItem (3, tr ("Enlever toute cette vidéo de la banque…"));
+        m.addItem (3, s->photo ? tr ("Enlever cette photo de la banque…") : tr ("Enlever toute cette vidéo de la banque…"));
         const int video = s->video;
         m.showMenuAsync ({}, [this, id, video] (int r)
         {
@@ -168,7 +171,7 @@ public:
             if (q == nullptr) return;
             if (r == 1) { q->favourite = ! q->favourite; app.bank.changed(); }
             if (r == 2) app.bank.setStatus (id, q->status == Status::rejected ? Status::ok : Status::rejected, q->status == Status::rejected ? juce::String() : tr ("écarté par toi"));
-            if (r == 3) askYes (tr ("Enlever la vidéo ?"), tr ("Ses plans quittent la banque. Ton fichier d'origine n'est pas effacé."), "Enlever", [this, video] { app.bank.removeVideo (video); });
+            if (r == 3) askYes (tr ("Enlever ce fichier ?"), tr ("Ses plans quittent la banque. Ton fichier d'origine n'est pas effacé."), "Enlever", [this, video] { app.bank.removeVideo (video); });
             if (r >= 1000) app.bank.moveShot (id, r - 1000);
         });
     }
@@ -179,12 +182,19 @@ public:
         const auto s = app.importer.state();
         const bool busy = app.importer.busy();
         juce::String t = busy ? (app.importer.paused() ? "En pause : " : (app.ai.ready() ? tr ("L'IA regarde : ") : "Lecture : ")) + s.name + "   (" + juce::String (juce::jmin (s.done + 1, s.total)) + " sur " + juce::String (s.total) + ")"
-                              : juce::String (app.bank.videos.size()) + tr (" vidéos, ") + juce::String (app.bank.shots.size()) + " plans" + (s.failed > 0 ? tr (".  Fichier refusé : ") + s.lastError : juce::String())
+                              : countText() + (s.failed > 0 ? tr (".  Fichier refusé : ") + s.lastError : juce::String())
                                     + (! app.aiChecked ? tr (".  L'IA se réveille…") : (app.ai.ready() ? juce::String() : tr (".  IA absente")));
         const float p = busy ? ((float) s.done + s.progress) / (float) juce::jmax (1, s.total) : 0;
         if (t != status || std::abs (p - progress) > .002f) { status = t; progress = p; repaint (bar); }
         pause.setEnabled (busy); stop.setEnabled (busy);
         pause.setButtonText (app.importer.paused() ? "Reprendre" : "Pause");
+    }
+    juce::String countText() const
+    {
+        int photos = 0;
+        for (auto& v : app.bank.videos) photos += v.photo;
+        const int films = (int) app.bank.videos.size() - photos;
+        return juce::String (films) + tr (films > 1 ? " vidéos (" : " vidéo (") + juce::String ((int) app.bank.shots.size() - photos) + " plans), " + juce::String (photos) + (photos > 1 ? " photos" : " photo");
     }
     void show()
     {
@@ -196,7 +206,7 @@ public:
         ids.erase (std::remove_if (ids.begin(), ids.end(), [&] (int id)
         {
             const auto* s = app.bank.shot (id);
-            return (dark.getToggleState() && s->light > .3f) || (calm.getToggleState() && s->motion > .35f) || (wild.getToggleState() && s->motion < .45f) || used.count (id) > 0;
+            return (onlyFilms.getToggleState() && s->photo) || (onlyPhotos.getToggleState() && ! s->photo) || (dark.getToggleState() && s->light > .3f) || (calm.getToggleState() && s->motion > .35f) || (wild.getToggleState() && s->motion < .45f) || used.count (id) > 0;
         }), ids.end());
         grid.setShots (ids);
         grid.selected = app.selectedShot;
@@ -257,7 +267,7 @@ public:
         list.setSize (l.getWidth() - 10, list.getHeight());
         auto c = a2.reduced (10).withTrimmedTop (titleH - 8);
         auto top = c.removeFromTop (30);
-        for (auto* q : { &fresh, &wild, &calm, &dark }) { q->setBounds (top.removeFromRight (q == &fresh ? 104 : 66)); top.removeFromRight (5); }
+        for (auto* q : { &fresh, &wild, &calm, &dark, &onlyPhotos, &onlyFilms }) { q->setBounds (top.removeFromRight (q == &fresh ? 84 : (q == &dark || q == &onlyFilms || q == &onlyPhotos ? 62 : 54))); top.removeFromRight (q == &dark ? 14 : 4); }
         search.setBounds (top);
         c.removeFromTop (8);
         gridView.setBounds (c);
@@ -283,7 +293,7 @@ public:
         if (app.bank.shots.empty())
         {
             g.setColour (Pal::dim); g.setFont (Pal::sans (16));
-            g.drawFittedText (tr ("La banque est vide.\n\nDépose ici des vidéos ou un dossier entier, même en vrac.\nElles seront coupées en plans et rangées toutes seules.\nTes fichiers d'origine ne sont jamais modifiés."), a2.reduced (40), juce::Justification::centred, 8);
+            g.drawFittedText (tr ("La banque est vide.\n\nDépose ici des vidéos, des photos ou un dossier entier, même en vrac.\nTout sera trié et rangé tout seul.\nTes fichiers d'origine ne sont jamais modifiés."), a2.reduced (40), juce::Justification::centred, 8);
         }
         if (const auto* s = app.bank.shot (app.selectedShot))
         {
@@ -291,11 +301,12 @@ public:
             g.setFont (Pal::sans (13, true)); g.setColour (Pal::text);
             g.drawFittedText (s->status == Status::ok ? app.bank.familyName (s->family) + (s->byHand ? tr ("  (rangé par toi)") : (s->meaning.empty() ? juce::String() : tr ("  (IA sûre à ") + juce::String (juce::roundToInt (s->confidence * 100)) + " %)")) : (s->status == Status::verify ? tr ("À vérifier : ") : tr ("Écarté : ")) + s->reason, i.removeFromTop (18), juce::Justification::centredLeft, 1, .75f);
             g.setFont (Pal::sans (12)); g.setColour (Pal::dim);
-            if (const auto* v = app.bank.video (s->video)) g.drawFittedText (v->name + ", " + tr ("à ") + clockText (toSeconds (s->start)) + ", dure " + secs ((float) toSeconds (s->length)) + " s", i.removeFromTop (18), juce::Justification::centredLeft, 1, .7f);
+            if (const auto* v = app.bank.video (s->video)) g.drawFittedText (v->photo ? v->name + ", photo" : v->name + ", " + tr ("à ") + clockText (toSeconds (s->start)) + ", dure " + secs ((float) toSeconds (s->length)) + " s", i.removeFromTop (18), juce::Justification::centredLeft, 1, .7f);
             i.removeFromTop (6);
             const std::pair<const char*, float> m[] { { "Lumière", s->light }, { "Mouvement", s->motion }, { "Netteté", s->sharp } };
             for (auto& q : m)
             {
+                if (s->photo && q.first[0] == 'M') continue;
                 auto l = i.removeFromTop (20);
                 g.setColour (Pal::dim); g.drawText (tr (q.first), l.removeFromLeft (80), juce::Justification::centredLeft);
                 g.setColour (Pal::text); g.drawText (juce::String (juce::roundToInt (q.second * 100)), l.removeFromRight (30), juce::Justification::centredRight);
@@ -310,8 +321,8 @@ private:
     ShotPlayer play;
     juce::Viewport listView, gridView;
     juce::TextEditor search;
-    Btn dark { "Sombre" }, calm { "Calme" }, wild { tr ("Agité") }, fresh { tr ("Pas utilisé"), tr ("Cache les plans déjà présents dans le montage") }, verify { {}, tr ("Plans flous, écrans de texte possibles, ou sur lesquels l'IA hésite") }, rejected { {}, tr ("Images noires, doublons, génériques. Rien n'est effacé.") },
-        addFamily { "+ Famille" }, sort { "Reclasser", tr ("Refait les familles automatiques. Ce que tu as nommé ou déplacé ne bouge pas.") }, addFiles { tr ("+ Vidéos") }, addFolder { "+ Dossier" }, pause { "Pause" }, stop { "Stop" }, find { tr ("Retrouver les vidéos"), tr ("Des vidéos d'origine ont changé de place") },
+    Btn onlyFilms { tr ("Vidéos"), tr ("Ne montre que les plans vidéo") }, onlyPhotos { "Photos", "Ne montre que les photos" }, dark { "Sombre" }, calm { "Calme" }, wild { tr ("Agité") }, fresh { tr ("Pas utilisé"), tr ("Cache les plans déjà présents dans le montage") }, verify { {}, tr ("Plans flous, écrans de texte possibles, ou sur lesquels l'IA hésite") }, rejected { {}, tr ("Images noires, doublons, génériques. Rien n'est effacé.") },
+        addFamily { "+ Famille" }, sort { "Reclasser", tr ("Refait les familles automatiques. Ce que tu as nommé ou déplacé ne bouge pas.") }, addFiles { "+ Fichiers", tr ("Vidéos et photos") }, addFolder { "+ Dossier" }, pause { "Pause" }, stop { "Stop" }, find { tr ("Retrouver les fichiers"), tr ("Des fichiers d'origine ont changé de place") },
         heart { tr ("Coup de cœur"), tr ("Ce plan sera choisi plus souvent") }, reject { tr ("Écarter") }, original { tr ("Montrer le fichier d'origine") };
     juce::ComboBox family;
     juce::Rectangle<int> a1, a2, a3, bar, infoArea;
@@ -608,7 +619,7 @@ public:
     {
         for (auto* c : std::initializer_list<juce::Component*> { &screen, &time, &play, &loop, &back, &next, &full, &words, &lock, &drop, &others, &all, &one, &bloc, &style, &edit }) addAndMakeVisible (c);
         for (int i = 0; i < 3; ++i) { auto* b = versions.add (new Btn ("Version " + juce::String (i + 1), Engine::flavourName (i))); addAndMakeVisible (b); b->onClick = [this, i] { if (i < (int) app.project.versions.size()) { app.project.current = i; app.changed(); } }; }
-        static const char* tips[] { "À zéro, toujours l'image la plus logique. À fond, presque n'importe laquelle.", "Rythme des coupes", "Combien de fois les images d'un premier bloc reviennent", "Poids du sens des phrases dans le choix des images", "Images posées les unes sur les autres", "Respirations noires" };
+        static const char* tips[] { "À zéro, toujours l'image la plus logique. À fond, presque n'importe laquelle.", "Rythme des coupes", "Combien de fois les images d'un premier bloc reviennent", "Poids du sens des phrases dans le choix des images", "Images posées les unes sur les autres", "Respirations noires", "À gauche, que des vidéos. Au milieu, selon ce que contient la banque. À droite, que des photos." };
         for (int i = 0; i < numKnobs; ++i)
         {
             auto* d = dials.add (new Dial (knobName (i), tr (tips[i])));
@@ -616,7 +627,7 @@ public:
             d->slider.onDragStart = [this] { app.remember(); };
             d->slider.onValueChange = [this, d, i] { app.project.style.knobs[i] = (float) d->slider.getValue(); app.dirty = true; d->repaint(); };
         }
-        screen.empty = tr ("Il faut un morceau (écran 2) et des vidéos (écran 1).\nEnsuite, appuie sur TIRER LES 3 VERSIONS.");
+        screen.empty = tr ("Il faut un morceau (écran 2) et des vidéos ou des photos (écran 1).\nEnsuite, appuie sur TIRER LES 3 VERSIONS.");
         play.onClick = [this] { app.player.play (! app.player.playing()); };
         loop.setClickingTogglesState (true);
         loop.onClick = [this] { setLoop(); };
@@ -754,8 +765,8 @@ public:
         auto z = e.removeFromBottom (30);
         bloc.setBounds (z.removeFromRight (120)); z.removeFromRight (6); all.setBounds (z);
         e.reduce (0, 6);
-        const int k = e.getWidth() / 3, m = juce::jmin (96, e.getHeight() / 2);
-        for (int i = 0; i < numKnobs; ++i) dials[i]->setBounds (e.getX() + (i % 3) * k, e.getY() + (i / 3) * m + (e.getHeight() - 2 * m) / 2, k, m);
+        const int k = e.getWidth() / 4, m = juce::jmin (96, e.getHeight() / 2);
+        for (int i = 0; i < numKnobs; ++i) dials[i]->setBounds (e.getX() + (i % 4) * k + (i > 3 ? k / 2 : 0), e.getY() + (i / 4) * m + (e.getHeight() - 2 * m) / 2, k, m);
     }
     void transport (juce::Rectangle<int> t)
     {
@@ -929,7 +940,7 @@ class StylePage : public Page, private juce::Timer
 public:
     explicit StylePage (App& a) : Page (a), before (a), after (a)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &saveAs, &dice, &before, &after, &whole, &block, &add, &fxView, &redraw }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &saveAs, &dice, &before, &after, &whole, &block, &add, &fxView, &redraw, &whole2 }) addAndMakeVisible (c);
         list.setModel (&model); list.setRowHeight (30); list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         search.setTextToShowWhenEmpty ("Chercher un style", Pal::dim.withAlpha (.7f)); search.setIndents (8, 5); search.setFont (Pal::sans (13.5f)); search.onTextChange = [this] { refresh(); };
         for (int i = 0; i < numBlockTypes; ++i) addAndMakeVisible (recipes.add (new RecipeRow (a, i)));
@@ -969,6 +980,8 @@ public:
             });
         };
         fxView.setViewedComponent (&fxBox, false); fxView.setScrollBarsShown (true, false); fxView.setScrollBarThickness (8);
+        whole2.setClickingTogglesState (true);
+        whole2.onClick = [this] { app.remember(); app.project.wholePhotos = whole2.getToggleState(); app.changed(); };
         redraw.onClick = [this] { app.redrawAll(); go (2); };
         startTimerHz (12);
     }
@@ -1013,6 +1026,7 @@ public:
         }
         layoutFx();
         redraw.setEnabled (app.canDraw());
+        whole2.setToggleState (app.project.wholePhotos, juce::dontSendNotification);
         before.show (app.player.position(), true);
         after.show (app.player.position(), true);
         repaint();
@@ -1036,7 +1050,8 @@ public:
         const int h = juce::jmin (58, c.getHeight() / numBlockTypes);
         for (auto* q : recipes) q->setBounds (c.removeFromTop (h).withTrimmedBottom (4));
         auto k = a4.reduced (10).withTrimmedTop (titleH - 10);
-        redraw.setBounds (k.removeFromRight (130).withSizeKeepingCentre (130, 44)); k.removeFromRight (10);
+        auto right = k.removeFromRight (142).withSizeKeepingCentre (142, 78); k.removeFromRight (10);
+        redraw.setBounds (right.removeFromTop (36)); right.removeFromTop (6); whole2.setBounds (right);
         for (int i = 0; i < numKnobs; ++i) dials[i]->setBounds (k.getX() + i * k.getWidth() / numKnobs, k.getY(), k.getWidth() / numKnobs, k.getHeight());
         auto d = a3.reduced (10).withTrimmedTop (titleH - 8);
         auto p = d.removeFromTop ((d.getWidth() - 8) / 2 * 9 / 16);
@@ -1098,7 +1113,7 @@ private:
     juce::ListBox list;
     juce::OwnedArray<RecipeRow> recipes;
     juce::OwnedArray<Dial> dials;
-    Btn saveAs { tr ("Enregistrer sous…") }, dice { "Style au hasard", tr ("Mélange les recettes et les effets") }, whole { "Tout le clip" }, block, add { "+ Ajouter un effet" }, redraw { tr ("Tirer avec\nce style") };
+    Btn saveAs { tr ("Enregistrer sous…") }, dice { "Style au hasard", tr ("Mélange les recettes et les effets") }, whole { "Tout le clip" }, block, add { "+ Ajouter un effet" }, redraw { "Tirer avec ce style" }, whole2 { tr ("Photos en hauteur\nentières"), tr ("Allumé : la photo entière, sur elle-même floutée. Éteint : elle remplit l'écran et la caméra la parcourt de haut en bas.") };
     Screen before, after;
     juce::Viewport fxView;
     juce::Component fxBox;
@@ -1352,7 +1367,7 @@ void MainView::paint (juce::Graphics& g)
     const int r = projectButton.getX() - 10, l = tabs.getLast()->getRight() + 12;
     g.drawFittedText (app.project.name + (app.dirty ? " *" : ""), l, 12, juce::jmax (10, r - l), 26, juce::Justification::centredRight, 1, .7f);
     g.setFont (Pal::sans (12.5f)); g.setColour (app.message.isNotEmpty() ? Pal::amberLight : Pal::dim);
-    static const char* hints[] { "Dépose tes vidéos n'importe où dans la fenêtre. Clic droit sur une famille ou une vignette : plus d'options.", "Glisse le bord d'un bloc pour le recaler. Molette : zoom. Double-clic : tout revoir.", "Espace : lecture. Tu gardes, tu jettes, tu relances.", "Clic droit sur un de tes styles pour l'effacer.", "Les vidéos d'origine sont relues en pleine qualité : le clip final est plus net que l'aperçu." };
+    static const char* hints[] { "Dépose tes vidéos et tes photos n'importe où dans la fenêtre. Clic droit sur une famille ou une vignette : plus d'options.", "Glisse le bord d'un bloc pour le recaler. Molette : zoom. Double-clic : tout revoir.", "Espace : lecture. Tu gardes, tu jettes, tu relances.", "Clic droit sur un de tes styles pour l'effacer.", "Les vidéos d'origine sont relues en pleine qualité : le clip final est plus net que l'aperçu." };
     g.drawFittedText (app.message.isNotEmpty() ? app.message : tr (hints[current]), 14, getHeight() - 24, getWidth() - 28, 20, juce::Justification::centredLeft, 1, .8f);
 }
 void MainView::resized()
@@ -1416,14 +1431,17 @@ bool MainView::keyPressed (const juce::KeyPress& k)
 void MainView::filesDropped (const juce::StringArray& files, int, int)
 {
     juce::StringArray videos;
+    bool heic = false;
     for (auto& f : files)
     {
         const juce::File x (f);
         if (x.hasFileExtension ("pforge")) { app.openProject (x); return; }
         if (x.hasFileExtension ("wav;mp3;flac;aif;aiff;ogg;m4a;aac;wma")) { app.openMusic (x); showPage (1); return; }
-        if (x.isDirectory() || Importer::isVideo (x)) videos.add (f);
+        if (x.isDirectory() || Importer::accepts (x)) videos.add (f);
+        else if (x.hasFileExtension ("heic;heif")) heic = true;
     }
-    if (videos.isEmpty()) { app.say (tr ("Ce type de fichier n'est pas reconnu")); return; }
+    if (heic) app.say (tr ("Les photos HEIC (iPhone) ne sont pas encore lues : convertis-les en JPG"));
+    if (videos.isEmpty()) { if (! heic) app.say (tr ("Ce type de fichier n'est pas reconnu")); return; }
     app.importer.add (videos);
     showPage (0);
 }

@@ -11,6 +11,7 @@ struct Stream
     Frame frame;
     int index = -1, shot = -1, start = -1;
     bool dead = false;
+    std::shared_ptr<Frame> still;       // photo
     int layer = 0;
 };
 }
@@ -81,6 +82,25 @@ bool RenderJob::work()
     const double began = juce::Time::getMillisecondCounterHiRes();
     int computed = 0, skipped = 0, lost = 0;
     juce::StringArray files;
+    // Photos relues en pleine taille ; les dernieres restent pretes, elles reviennent souvent
+    std::map<int, std::pair<int, std::shared_ptr<Frame>>> album;
+    int turn = 0;
+    auto photo = [&] (const Shot& s) -> std::shared_ptr<Frame>
+    {
+        auto& p = album[s.id];
+        p.first = ++turn;
+        if (p.second == nullptr)
+        {
+            p.second = std::make_shared<Frame>();
+            const auto* v = bank.video (s.video);
+            juce::String e;
+            if (v == nullptr || ! readPhoto (juce::File (v->path), W, H, *p.second, e)) { ++lost; p.second->size (W, H); p.second->black(); }
+            else photoCanvas (*p.second, W, H, project.wholePhotos);
+        }
+        const auto result = p.second;
+        while (album.size() > 8) album.erase (std::min_element (album.begin(), album.end(), [] (auto& a, auto& b) { return a.second.first < b.second.first; }));
+        return result;
+    };
     for (size_t k = 0; k < parts.size(); ++k)
     {
         const auto file = workDir.getChildFile ("bloc_" + juce::String (k).paddedLeft ('0', 3) + ".mkv");
@@ -104,9 +124,10 @@ bool RenderJob::work()
             if (s && s->shot == a.shot && s->start == a.start) return s.get();
             s = std::make_unique<Stream>();
             s->shot = a.shot; s->start = a.start; s->layer = a.layer;
+            const auto* q = bank.shot (a.shot);
+            if (q != nullptr && q->photo) { s->still = photo (*q); s->dead = true; return s.get(); }
             s->frame.size (W, H);
             s->frame.black();
-            const auto* q = bank.shot (a.shot);
             const auto* v = q ? bank.video (q->video) : nullptr;
             if (v == nullptr || ! juce::File (v->path).existsAsFile()) { s->dead = true; ++lost; return s.get(); }
             auto filter = frameFilter (*v, W, H);
@@ -123,7 +144,7 @@ bool RenderJob::work()
                 if (! s->proc.readFully (s->frame.px.data(), s->frame.px.size())) { s->dead = true; if (s->index < 0) { s->frame.black(); ++lost; } break; }
                 ++s->index;
             }
-            return &s->frame;
+            return s->still ? s->still.get() : &s->frame;
         };
         auto prepare = [&] (int i)
         {   // demarre a l'avance la lecture des plans suivants : les coupes rapides ne font plus attendre

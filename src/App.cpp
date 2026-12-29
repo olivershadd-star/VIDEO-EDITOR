@@ -189,7 +189,7 @@ static juce::int64 freshSeed() { return juce::Random::getSystemRandom().nextInt6
 
 void App::drawVersions()
 {
-    if (! canDraw()) { say (tr ("Il faut un morceau et au moins une vidéo dans la banque")); return; }
+    if (! canDraw()) { say (tr ("Il faut un morceau et au moins une image dans la banque")); return; }
     remember();
     Engine e (bank, project);
     const auto old = project.versions;
@@ -280,6 +280,16 @@ void App::preview (double t, Frame& out, bool text, bool effects, int w, int h)
     {
         const auto* s = bank.shot (a.shot);
         if (s == nullptr) return nullptr;
+        if (s->photo)
+        {
+            auto& k = held[a.layer];
+            if (k.video != s->video || k.whole != project.wholePhotos)
+            {
+                k.video = s->video; k.index = -1; k.whole = project.wholePhotos;
+                if (bank.frame (s->video, 0, k.frame)) photoCanvas (k.frame, proxyW, proxyH, k.whole); else k.frame.size (0, 0);
+            }
+            return &k.frame;
+        }
         const int i = a.start + (a.reverse ? a.span - 1 - a.index : a.index);
         auto& k = held[a.layer];
         if (k.video != s->video || k.index != i) { k.video = s->video; k.index = i; if (! bank.frame (s->video, i, k.frame)) k.frame.size (0, 0); }

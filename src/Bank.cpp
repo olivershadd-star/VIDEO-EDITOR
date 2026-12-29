@@ -84,7 +84,7 @@ bool Bank::save() const
     for (auto& v : videos)
     {
         auto* o = new juce::DynamicObject();
-        o->setProperty ("id", v.id); o->setProperty ("chemin", v.path); o->setProperty ("nom", v.name); o->setProperty ("duree", v.duration); o->setProperty ("images", v.frames);
+        o->setProperty ("id", v.id); o->setProperty ("chemin", v.path); o->setProperty ("nom", v.name); o->setProperty ("duree", v.duration); o->setProperty ("images", v.frames); o->setProperty ("photo", v.photo);
         juce::Array<juce::var> c { v.cx, v.cy, v.cw, v.ch };
         o->setProperty ("cadre", c);
         vs.add (juce::var (o));
@@ -122,7 +122,7 @@ void Bank::load()
             for (auto& x : *a)
             {
                 Video q;
-                q.id = (int) x["id"]; q.path = x["chemin"].toString(); q.name = x["nom"].toString(); q.duration = (double) x["duree"]; q.frames = (int) x["images"];
+                q.id = (int) x["id"]; q.path = x["chemin"].toString(); q.name = x["nom"].toString(); q.duration = (double) x["duree"]; q.frames = (int) x["images"]; q.photo = (bool) x["photo"];
                 if (auto* c = x["cadre"].getArray(); c && c->size() == 4) { q.cx = (float) (double) (*c)[0]; q.cy = (float) (double) (*c)[1]; q.cw = (float) (double) (*c)[2]; q.ch = (float) (double) (*c)[3]; }
                 nextVideo = juce::jmax (nextVideo, q.id + 1);
                 videos.push_back (q);
@@ -144,7 +144,7 @@ void Bank::load()
                 if (auto* m = x["mesures"].getArray(); m && m->size() == 4) { s.light = (float) (double) (*m)[0]; s.motion = (float) (double) (*m)[1]; s.sharp = (float) (double) (*m)[2]; s.warmth = (float) (double) (*m)[3]; }
                 s.meaning = embeddingFromVar (x["sens"]);
                 nextShot = juce::jmax (nextShot, s.id + 1);
-                if (video (s.video) != nullptr && s.length > 0) shots.push_back (std::move (s));
+                if (const auto* q = video (s.video); q != nullptr && s.length > 0) { s.photo = q->photo; shots.push_back (std::move (s)); }
             }
     }
     rebuildIndex();
@@ -196,7 +196,11 @@ juce::Image Bank::thumb (int id)
     const auto* s = shot (id);
     if (s == nullptr) return {};
     auto i = picture (s->video, s->middle());
-    if (i.isValid()) i = i.rescaled (240, 135);
+    if (i.isValid())
+    {
+        const float k = juce::jmax (240.0f / (float) i.getWidth(), 135.0f / (float) i.getHeight());      // garde les proportions des photos
+        i = i.rescaled (juce::jmax (1, juce::roundToInt ((float) i.getWidth() * k)), juce::jmax (1, juce::roundToInt ((float) i.getHeight() * k)));
+    }
     if (thumbs.size() > 1500) thumbs.clear();
     return thumbs[id] = i;
 }
@@ -204,6 +208,14 @@ juce::Image Bank::thumb (int id)
 //------------------------------------------------------------------------------ gestes
 void Bank::add (ImportResult&& r)
 {
+    std::vector<ImportResult> v;
+    v.push_back (std::move (r));
+    addMany (std::move (v));
+}
+void Bank::addMany (std::vector<ImportResult>&& all)
+{
+  for (auto& r : all)
+  {
     videos.push_back (r.video);
     for (auto& s : r.shots)
     {
@@ -219,6 +231,7 @@ void Bank::add (ImportResult&& r)
             }
         shots.push_back (std::move (s));
     }
+  }
     rebuildIndex();
     sortIntoFamilies (false);
     changed();
@@ -316,7 +329,7 @@ void Bank::sortByLook (std::vector<Shot*>& todo)
     static const char* names[] { "Sombres et calmes", "Sombres et agités", "Clairs et calmes", "Clairs et agités" };
     for (auto* s : todo)
     {
-        const auto name = tr (names[(s->light > 0.38f ? 2 : 0) + (s->motion > 0.35f ? 1 : 0)]);
+        const auto name = s->photo ? juce::String (s->light > 0.38f ? "Photos claires" : "Photos sombres") : tr (names[(s->light > 0.38f ? 2 : 0) + (s->motion > 0.35f ? 1 : 0)]);
         int id = -1;
         for (auto& f : families) if (f.name == name) id = f.id;
         if (id < 0) { Family f; f.id = id = nextFamily++; f.name = name; families.push_back (f); }
@@ -456,6 +469,8 @@ bool Importer::isVideo (const juce::File& f)
 {
     return f.hasFileExtension ("mp4;mov;mkv;webm;avi;m4v;wmv;flv;mpg;mpeg;mts;m2ts;ts;ogv;3gp;gif;vob");
 }
+
+bool Importer::isPhoto (const juce::File& f) { return f.hasFileExtension ("jpg;jpeg;jpe;jfif;png;webp;bmp;tif;tiff;tga;avif"); }
 
 static juce::StringArray base() { return { ffmpegFile().getFullPathName(), "-hide_banner", "-nostdin" }; }
 
@@ -666,6 +681,198 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
     return r;
 }
 
+//============================================================================== Photos
+// Sens de la photo, note par l'appareil dans le fichier JPEG (1 = droite, 3, 6, 8 = tournee)
+static int jpegTurn (const juce::File& f)
+{
+    juce::FileInputStream in (f);
+    if (! in.openedOk() || (juce::uint16) in.readShortBigEndian() != 0xffd8) return 1;
+    for (int guard = 0; guard < 40 && ! in.isExhausted(); ++guard)
+    {
+        const auto mark = (juce::uint16) in.readShortBigEndian();
+        const int size = (juce::uint16) in.readShortBigEndian();
+        if ((mark >> 8) != 0xff || mark == 0xffda || size < 2) return 1;
+        const auto next = in.getPosition() + size - 2;
+        if (mark == 0xffe1 && size > 20)
+        {
+            juce::MemoryBlock m;
+            in.readIntoMemoryBlock (m, size - 2);
+            const auto* d = static_cast<const juce::uint8*> (m.getData());
+            const int n = (int) m.getSize();
+            if (n > 14 && std::memcmp (d, "Exif\0\0", 6) == 0)
+            {
+                const auto* t = d + 6;
+                const int z = n - 6;
+                const bool little = t[0] == 'I';
+                auto u16 = [&] (int i) { return i + 2 > z ? 0 : (little ? t[i] | t[i + 1] << 8 : t[i] << 8 | t[i + 1]); };
+                auto u32 = [&] (int i) { return little ? u16 (i) | u16 (i + 2) << 16 : u16 (i) << 16 | u16 (i + 2); };
+                const int ifd = u32 (4);
+                if (ifd > 0 && ifd < z)
+                    for (int k = 0, c = juce::jmin (200, u16 (ifd)); k < c; ++k)
+                        if (u16 (ifd + 2 + k * 12) == 0x0112) return juce::jlimit (1, 8, u16 (ifd + 2 + k * 12 + 8));
+            }
+        }
+        in.setPosition (next);
+    }
+    return 1;
+}
+
+bool readPhoto (const juce::File& file, int w, int h, Frame& out, juce::String& error)
+{
+    juce::StringArray f;
+    auto a = base();
+    a.addArray ({ "-loglevel", "error" });
+    if (file.hasFileExtension ("jpg;jpeg;jpe;jfif"))
+    {   // on redresse nous-memes : le resultat ne depend pas de la version de FFmpeg
+        a.add ("-noautorotate");
+        static const char* turn[] { "", "", "hflip", "hflip,vflip", "vflip", "transpose=0", "transpose=1", "transpose=3", "transpose=2" };
+        const auto t = juce::String (turn[jpegTurn (file)]);
+        if (t.isNotEmpty()) f.add (t);
+    }
+    else if (file.hasFileExtension ("png;webp;tif;tiff;tga;gif;avif")) f.add ("format=gbrap,premultiply=inplace=1");   // le transparent devient noir
+    // un panorama tres long est borne, puis l'image couvre l'ecran avec un peu de marge pour les mouvements
+    f.add ("crop=min(iw\\,ih*3.4):min(ih\\,iw*2.4)");
+    f.add ("scale=" + juce::String (w * 13 / 10) + ":" + juce::String (h * 13 / 10) + ":force_original_aspect_ratio=increase:flags=bicubic+accurate_rnd");
+    f.add ("setsar=1,format=rgb24");
+    a.addArray ({ "-i", file.getFullPathName(), "-frames:v", "1", "-vf", f.joinIntoString (","), "-f", "image2pipe", "-c:v", "ppm", "-" });
+    Proc p;
+    if (! p.start (a, Proc::read)) { error = tr ("FFmpeg est introuvable (dossier Outils)"); return false; }
+    int v[3] {}, k = 0;
+    char c[2];
+    bool head = p.readFully (c, 2) && c[0] == 'P' && c[1] == '6';
+    bool digit = false;
+    while (head && k < 3)
+    {
+        char q = 0;
+        if (! p.readFully (&q, 1)) { head = false; break; }
+        if (q >= '0' && q <= '9') { v[k] = v[k] * 10 + q - '0'; digit = true; }
+        else if (digit) { ++k; digit = false; }
+    }
+    if (! head || v[0] < 2 || v[1] < 2 || v[0] > 20000 || v[1] > 20000) { error = tr ("photo illisible"); return false; }
+    out.size (v[0], v[1]);
+    if (! p.readFully (out.px.data(), out.px.size())) { error = tr ("photo incomplète"); return false; }
+    p.wait();
+    for (size_t i = 0; i < out.px.size(); i += 3) std::swap (out.px[i], out.px[i + 2]);
+    return true;
+}
+
+Frame resized (const Frame& s, juce::Rectangle<int> part, int w, int h)
+{
+    Frame o;
+    o.size (w, h);
+    part = part.getIntersection ({ 0, 0, s.w, s.h });
+    if (part.isEmpty()) { o.black(); return o; }
+    const float kx = (float) part.getWidth() / (float) w, ky = (float) part.getHeight() / (float) h;
+    for (int y = 0; y < h; ++y)
+    {
+        auto* d = o.row (y);
+        if (kx <= 1.0f || ky <= 1.0f)
+        {   // agrandir : interpolation
+            const float fy = juce::jlimit (0.0f, (float) part.getHeight() - 1.0f, (y + .5f) * ky - .5f);
+            const int y0 = (int) fy, y1 = juce::jmin (part.getHeight() - 1, y0 + 1);
+            const auto *a = s.row (part.getY() + y0), *b = s.row (part.getY() + y1);
+            for (int x = 0; x < w; ++x)
+            {
+                const float fx = juce::jlimit (0.0f, (float) part.getWidth() - 1.0f, (x + .5f) * kx - .5f);
+                const int x0 = (int) fx, x1 = juce::jmin (part.getWidth() - 1, x0 + 1);
+                const float u = fx - x0, v = fy - y0;
+                for (int c = 0; c < 3; ++c)
+                {
+                    const float p = a[(part.getX() + x0) * 3 + c] * (1 - u) + a[(part.getX() + x1) * 3 + c] * u, q = b[(part.getX() + x0) * 3 + c] * (1 - u) + b[(part.getX() + x1) * 3 + c] * u;
+                    d[x * 3 + c] = (juce::uint8) (p * (1 - v) + q * v + .5f);
+                }
+            }
+            continue;
+        }
+        const int y0 = (int) (y * ky), y1 = juce::jmax (y0 + 1, (int) ((y + 1) * ky));
+        for (int x = 0; x < w; ++x)
+        {
+            const int x0 = (int) (x * kx), x1 = juce::jmax (x0 + 1, (int) ((x + 1) * kx));
+            int t[3] {}, n = 0;
+            for (int yy = y0; yy < juce::jmin (y1, part.getHeight()); ++yy)
+            {
+                const auto* q = s.row (part.getY() + yy) + (part.getX() + x0) * 3;
+                for (int xx = x0; xx < juce::jmin (x1, part.getWidth()); ++xx, q += 3, ++n) { t[0] += q[0]; t[1] += q[1]; t[2] += q[2]; }
+            }
+            for (int c = 0; c < 3; ++c) d[x * 3 + c] = (juce::uint8) (t[c] / juce::jmax (1, n));
+        }
+    }
+    return o;
+}
+
+void photoCanvas (Frame& f, int w, int h, bool whole)
+{
+    if (! whole || f.w <= 0 || (float) f.w / (float) f.h >= 1.25f) return;
+    const int W = w * 13 / 10, H = h * 13 / 10;
+    // fond : la meme photo, tres floue et assombrie
+    const int part = juce::jmin (f.h, f.w * H / W);
+    auto tiny = resized (f, { 0, (f.h - part) / 2, f.w, part }, 32, 18);
+    for (int turn = 0; turn < 3; ++turn)
+    {
+        const auto s = tiny;
+        for (int y = 0; y < 18; ++y)
+            for (int x = 0; x < 32; ++x)
+                for (int c = 0; c < 3; ++c)
+                {
+                    int t = 0;
+                    for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) t += s.row (juce::jlimit (0, 17, y + j))[juce::jlimit (0, 31, x + i) * 3 + c];
+                    tiny.row (y)[x * 3 + c] = (juce::uint8) (t / 9);
+                }
+    }
+    auto canvas = resized (tiny, { 0, 0, 32, 18 }, W, H);
+    for (auto& v : canvas.px) v = (juce::uint8) (v * 115 / 256);
+    const int iw = juce::jmin (W, H * f.w / f.h), left = (W - iw) / 2;
+    const auto front = resized (f, { 0, 0, f.w, f.h }, iw, H);
+    for (int y = 0; y < H; ++y) std::memcpy (canvas.row (y) + left * 3, front.row (y), (size_t) iw * 3);
+    f = std::move (canvas);
+}
+
+ImportResult Importer::readStill (const juce::File& file, int id, const juce::File& bankFolder, Ai& ai)
+{
+    ImportResult r;
+    auto& v = r.video;
+    v.id = id; v.path = file.getFullPathName(); v.name = file.getFileNameWithoutExtension(); v.photo = true; v.frames = 1;
+    Frame f;
+    if (! readPhoto (file, proxyW, proxyH, f, r.error)) return r;
+    const auto packFile = Bank::pack (bankFolder, id);
+    packFile.getParentDirectory().createDirectory();
+    packFile.deleteFile();
+    {
+        juce::FileOutputStream out (packFile);
+        if (! out.openedOk()) { r.error = tr ("écriture impossible dans la banque"); return r; }
+        juce::JPEGImageFormat jpeg;
+        jpeg.setQuality (0.82f);
+        jpeg.writeImageToStream (f.toImage(), out);
+        const auto end = out.getPosition();
+        out.writeInt64 (0); out.writeInt64 (end); out.writeInt64 (1); out.writeInt64 (packMagic);
+    }
+    Shot s;
+    s.photo = true;
+    s.length = photoLength;
+    double light = 0, warm = 0, lap = 0;
+    int n = 0;
+    for (int y = 2; y < f.h - 2; y += 3)
+    {
+        const auto *u = f.row (y - 1), *c = f.row (y), *w = f.row (y + 1);
+        for (int x = 2; x < f.w - 2; x += 3, ++n)
+        {
+            light += (c[x * 3] * .114 + c[x * 3 + 1] * .587 + c[x * 3 + 2] * .299) / 255.0;
+            warm += (c[x * 3 + 2] - c[x * 3]) / 255.0;
+            const int k = x * 3 + 1, l = 4 * c[k] - c[k - 3] - c[k + 3] - u[k] - w[k];
+            lap += l * l;
+        }
+    }
+    n = juce::jmax (1, n);
+    const auto sharp = (float) std::sqrt (lap / n);
+    s.light = (float) (light / n); s.warmth = (float) (warm / n); s.sharp = juce::jlimit (0.0f, 1.0f, std::sqrt (sharp / 40.0f));
+    if (s.light < 0.02f) { s.status = Status::rejected; s.reason = "image noire"; }
+    else if (sharp < 0.5f) { s.status = Status::rejected; s.reason = tr ("image unie"); }
+    else if (sharp < 1.8f) { s.status = Status::verify; s.reason = tr ("très floue"); }
+    if (ai.ready() && s.status != Status::rejected) s.meaning = ai.image (f.px.data(), f.w, f.h, f.w * 3);
+    r.shots.push_back (std::move (s));
+    return r;
+}
+
 Importer::Importer (Bank& b) : juce::Thread ("Import"), bank (b) {}
 Importer::~Importer()
 {
@@ -688,11 +895,12 @@ void Importer::add (const juce::StringArray& files)
             if (file.isDirectory()) file.findChildFiles (found, juce::File::findFiles, true);
             else found.add (file);
             for (auto& x : found)
-                if (isVideo (x) && ! known.count (x.getFullPathName()) && ! queue.contains (x.getFullPathName())) { queue.add (x.getFullPathName()); ++now.total; }
+                if (accepts (x) && ! known.count (x.getFullPathName()) && ! queue.contains (x.getFullPathName())) { queue.add (x.getFullPathName()); ++now.total; }
         }
         if (queue.isEmpty()) return;
     }
     abandon = false;
+    if (! working) waitForThreadToExit (5000);
     working = true;
     startThread (juce::Thread::Priority::low);
 }
@@ -710,6 +918,19 @@ Importer::State Importer::state() const { const juce::ScopedLock sl (lock); retu
 void Importer::run()
 {
     prepareAi (bank.ai);
+    auto waiting = std::make_shared<std::vector<ImportResult>>();
+    auto sent = juce::Time::getMillisecondCounter();
+    auto send = [&]
+    {
+        sent = juce::Time::getMillisecondCounter();
+        juce::MessageManager::callAsync ([this, flag = alive, waiting]
+        {
+            if (! *flag) return;
+            if (waiting->empty()) bank.sendChangeMessage();
+            else bank.addMany (std::move (*waiting));
+        });
+        waiting = std::make_shared<std::vector<ImportResult>>();
+    };
     for (;;)
     {
         juce::String path;
@@ -729,24 +950,29 @@ void Importer::run()
         juce::MessageManager::callAsync ([this, flag, shared] { if (*flag) { shared->second = bank.newVideoId(); shared->first.signal(); } });
         while (! shared->first.wait (200)) if (threadShouldExit()) return;
         id = shared->second;
-        auto result = std::make_shared<ImportResult> (read (juce::File (path), id, bank.folder(), bank.ai, [this] (float p)
+        const juce::File file (path);
+        auto result = std::make_shared<ImportResult>();
+        if (isPhoto (file)) *result = readStill (file, id, bank.folder(), bank.ai);
+        else *result = read (file, id, bank.folder(), bank.ai, [this] (float p)
         {
             { const juce::ScopedLock sl (lock); now.progress = p; }
             while (hold && ! threadShouldExit() && ! abandon) sleep (100);
             return ! threadShouldExit() && ! abandon;
-        }));
+        });
+        if (result->error.isNotEmpty() && file.hasFileExtension ("gif") && ! abandon) *result = readStill (file, id, bank.folder(), bank.ai);     // GIF immobile
+        while (hold && ! threadShouldExit() && ! abandon) sleep (100);
         const bool ok = result->error.isEmpty();
         {
             const juce::ScopedLock sl (lock);
             ++now.done;
             if (! ok && ! abandon) { ++now.failed; now.lastError = juce::File (path).getFileName() + " : " + result->error; }
         }
-        juce::MessageManager::callAsync ([this, flag, result, ok]
-        {
-            if (! *flag) return;
-            if (ok) bank.add (std::move (*result));
-            else bank.sendChangeMessage();
-        });
+        if (ok) waiting->push_back (std::move (*result));
+        // les photos arrivent vite : on les range par paquets pour que l'ecran reste fluide
+        bool last;
+        { const juce::ScopedLock sl (lock); last = queue.isEmpty(); }
+        if (last || ! ok || ! isPhoto (file) || juce::Time::getMillisecondCounter() - sent > 1500) send();
     }
+    if (! threadShouldExit() && ! waiting->empty()) send();       // arret demande : ce qui est deja lu est garde
 }
 }

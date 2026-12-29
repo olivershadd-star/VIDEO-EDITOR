@@ -57,7 +57,7 @@ static void writeWav (const juce::File& f, const juce::AudioBuffer<float>& b)
     o->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 
-struct Kit { juce::File dir; std::vector<juce::File> videos; juce::File music; std::vector<double> bounds; };
+struct Kit { juce::File dir; std::vector<juce::File> videos, photos; juce::File music; std::vector<double> bounds; };
 static Kit makeKit (const juce::File& root)
 {
     Kit k;
@@ -71,6 +71,30 @@ static Kit makeKit (const juce::File& root)
     k.videos.push_back (makeVideo (v, "vertical.mp4", { L, T, G }, 3, "360x640"));
     k.videos.push_back (makeVideo (v, tr ("machine été.mkv"), { C, M }, 14, "1280x720"));
     k.videos.push_back (makeVideo (v, "noir puis image.mp4", { "color=c=black", S, "color=c=0x303030" }, 2, "640x360"));
+    auto still = [&] (const juce::String& name, const juce::String& source, const juce::String& after = {})
+    {
+        const auto f = v.getChildFile (name);
+        juce::StringArray a { "-f", "lavfi", "-i", source, "-frames:v", "1" };
+        if (after.isNotEmpty()) a.addArray ({ "-vf", after });
+        a.add (f.getFullPathName());
+        CHECK (shell (a), name);
+        k.photos.push_back (f);
+        return f;
+    };
+    still (tr ("paysage été.jpg"), "testsrc2=s=1600x1000");
+    still ("portrait.png", "mandelbrot=s=900x1400:maxiter=60");
+    const auto turned = still ("telephone couche.jpg", "smptehdbars=s=1200x800");
+    still ("panorama.webp", "gradients=s=3000x500:c0=orange:c1=navy:n=2", "drawgrid=w=60:h=60:t=4");
+    still ("petite.bmp", "testsrc=s=320x240");
+    still ("toute noire.jpg", "color=c=black:s=800x600");
+    still ("trou.png", "testsrc2=s=800x600", "format=rgba,colorchannelmixer=aa=0");
+    {   // note "appareil tourne" dans le JPEG, comme un telephone
+        juce::MemoryBlock d;
+        turned.loadFileAsData (d);
+        const juce::uint8 exif[] { 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0 };
+        d.insert (exif, sizeof (exif), 2);
+        turned.replaceWithData (d.getData(), d.getSize());
+    }
     k.music = root.getChildFile ("morceau d'essai.wav");
     writeWav (k.music, makeMusic (132, .37, k.bounds));
     return k;
@@ -357,6 +381,128 @@ static void testAi (Ai& ai, const juce::File& folder)
     }
 }
 
+static void testPhotos (const Kit& k, const juce::File& home)
+{
+    log ("- photos");
+    setUserFolderForTests (home.getSiblingFile ("Documents photos"));
+    userFolder().deleteRecursively();
+    App app;
+    std::vector<ImportResult> all;
+    for (size_t i = 0; i < k.photos.size(); ++i)
+    {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto r = Importer::readStill (k.photos[i], app.bank.newVideoId(), app.bank.folder(), app.ai);
+        CHECK (r.error.isEmpty() && r.shots.size() == 1, k.photos[i].getFileName() << " " << r.error);
+        const auto im = [&] { juce::FileInputStream in (Bank::pack (app.bank.folder(), r.video.id)); return juce::JPEGImageFormat().decodeImage (in); }();
+        log ("  " + k.photos[i].getFileName() + " : " + juce::String (im.getWidth()) + "x" + juce::String (im.getHeight()) + " en " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms" + (r.shots[0].status == Status::ok ? juce::String() : ", " + r.shots[0].reason));
+        CHECK (im.getWidth() >= 620 && im.getHeight() >= 348, "la photo doit couvrir l'ecran");
+        if (i == 2) CHECK (im.getHeight() > im.getWidth(), "photo de telephone a redresser");
+        if (i >= 5) CHECK (r.shots[0].status == Status::rejected, k.photos[i].getFileName());
+        all.push_back (std::move (r));
+    }
+    app.bank.addMany (std::move (all));
+    CHECK (app.bank.shots.size() == k.photos.size() && app.bank.shots[0].photo, "");
+    app.bank.load();
+    CHECK (app.bank.shots[0].photo && app.bank.shots[0].length == photoLength, "relecture de la banque");
+    // photo entiere : l'ecran est rempli, le centre montre la photo
+    Frame f;
+    CHECK (app.bank.frame (app.bank.shots[1].video, 0, f), "");
+    auto w = f;
+    photoCanvas (w, proxyW, proxyH, true);
+    CHECK (w.w == proxyW * 13 / 10 && w.h == proxyH * 13 / 10, w.w << "x" << w.h);
+    photoCanvas (f, proxyW, proxyH, false);
+    CHECK (f.h > f.w, "");
+
+    juce::AudioBuffer<float> b;
+    juce::String e;
+    readAudio (k.music, b, e);
+    analyseMusic (b, 44100, app.project);
+    app.project.audio = k.music.getFullPathName();
+    // un clip sans une seule video
+    int bursts = 0;
+    for (auto& s : factoryStyles())
+        for (int i = 0; i < 12; ++i)
+        {
+            app.project.style = s;
+            const auto v = Engine (app.bank, app.project).make (300 + i, i % 3);
+            covers (v, app.project.totalFrames());
+            for (auto& c : v.clips) { if (c.shot >= 0) CHECK (c.move != mvNone && ! c.reverse, "toute photo doit bouger"); bursts += c.why.startsWith ("rafale"); }
+        }
+    // le potard PHOTOS, avec les deux sortes d'images
+    for (int i = 0; i < 4; ++i) app.bank.add (Importer::read (k.videos[(size_t) i], app.bank.newVideoId(), app.bank.folder(), app.ai, {}));
+    app.project.style = factoryStyles()[0];
+    float part[3] {};
+    for (int q = 0; q < 3; ++q)
+    {
+        app.project.style.knobs[kPhotos] = q * .5f;
+        int photos = 0, films = 0;
+        for (int i = 0; i < 20; ++i)
+        {
+            const auto v = Engine (app.bank, app.project).make (500 + i, 0);
+            covers (v, app.project.totalFrames());
+            for (auto& c : v.clips) if (const auto* s = app.bank.shot (c.shot)) { (s->photo ? photos : films) += 1; if (! s->photo) CHECK (c.offset + (int) (c.length() * c.speed) <= s->length + 2, "video figee"); }
+        }
+        part[q] = (float) photos / (float) juce::jmax (1, photos + films);
+    }
+    log ("  part de photos selon le potard : " + juce::String (part[0], 2) + " / " + juce::String (part[1], 2) + " / " + juce::String (part[2], 2) + " ; rafales : " + juce::String (bursts));
+    CHECK (part[0] < .001f && part[1] > .1f && part[1] < .7f && part[2] > .999f, "");
+    // chaque mouvement bouge, sans a-coup dans les plans lents
+    Version v;
+    Clip c;
+    c.f0 = 0; c.f1 = 200; c.shot = app.bank.shots[0].id; c.moveAmount = .5f; c.aimX = .3f; c.aimY = -.3f;
+    app.project.style.fx.clear();
+    app.project.lines.clear();
+    for (int whole = 0; whole < 2; ++whole)
+        for (int s : { 0, 1 })
+            for (int m = mvIn; m < numMoves; ++m)
+            {
+                c.move = m; c.shot = app.bank.shots[(size_t) s].id;
+                v.clips = { c };
+                app.project.versions = { v }; app.project.current = 0; app.project.wholePhotos = whole;
+                Frame x, y;
+                double total = 0, worst = 0;
+                app.preview (1.2, x);
+                for (int i = 1; i < 60; ++i)
+                {
+                    app.preview (1.2 + i / 25.0, y);
+                    double d = 0;
+                    for (size_t q = 0; q < x.px.size(); q += 5) d += std::abs ((int) x.px[q] - y.px[q]);
+                    d /= (double) x.px.size() / 5;
+                    total += d; worst = juce::jmax (worst, d);
+                    std::swap (x, y);
+                }
+                CHECK (total > 5, "mouvement " << m << " immobile");
+                if (m != mvPunch) CHECK (worst < 14, "mouvement " << m << " saccade : " << worst);
+            }
+    // le rendu montre la meme chose que l'apercu
+    app.project.style = factoryStyles()[0];
+    app.project.style.fx = { { fxContrast, .5f, 0 } };
+    app.project.style.knobs[kPhotos] = 1;
+    app.project.wholePhotos = true;
+    app.project.versions = { Engine (app.bank, app.project).make (12, 0) };
+    RenderJob job;
+    RenderJob::Options o;
+    o.w = 1920; o.h = 1080; o.f0 = 0; o.f1 = 200; o.out = home.getSiblingFile ("photos.mp4");
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    CHECK (job.runNow (app.project, app.project.versions[0], app.bank, o), job.state().message);
+    log ("  8 s en 1080p calculees en " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000, 1) + " s");
+    for (double at : { 2.0, 5.5, 7.5 })
+    {
+        Proc p;
+        Frame q;
+        q.size (proxyW, proxyH);
+        CHECK (p.start ({ ff(), "-nostdin", "-loglevel", "error", "-ss", juce::String (at - .02), "-i", o.out.getFullPathName(), "-frames:v", "1", "-vf", "scale=480:270:flags=area:in_color_matrix=bt709", "-f", "rawvideo", "-pix_fmt", "bgr24", "-" }, Proc::read) && p.readFully (q.px.data(), q.px.size()), "");
+        p.wait();
+        app.preview (at, f);
+        double d = 0;
+        for (size_t i = 0; i < f.px.size(); ++i) d += std::abs ((int) f.px[i] - q.px[i]);
+        log ("  ecart apercu / rendu a " + juce::String (at) + " s : " + juce::String (d / f.px.size(), 1));
+        CHECK (d / f.px.size() < 14, d / f.px.size());
+        for (auto* z : { &f, &q }) { juce::FileOutputStream s (home.getSiblingFile ("photo-" + juce::String (at) + (z == &f ? "-apercu.png" : "-rendu.png"))); s.setPosition (0); s.truncate(); juce::PNGImageFormat().writeImageToStream (z->toImage(), s); }
+    }
+    app.dirty = false;
+}
+
 static void testLikeUser (const Kit& k, const juce::File& home)
 {   // le trajet complet, comme avec la souris : deposer, ecouter, tirer, jeter, annuler, enregistrer, rouvrir, rendre
     log ("- trajet complet");
@@ -368,12 +514,13 @@ static void testLikeUser (const Kit& k, const juce::File& home)
     auto wait = [] (std::function<bool()> done, int seconds) { const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) seconds * 1000; while (! done() && juce::Time::getMillisecondCounter() < end) juce::MessageManager::getInstance()->runDispatchLoopUntil (20); return done(); };
     juce::StringArray files { k.videos[0].getFullPathName(), k.videos[1].getFullPathName(), k.videos[2].getFullPathName(), k.dir.getChildFile ("pas une video.mp4").getFullPathName() };
     juce::File (files[3]).replaceWithText ("rien");
+    for (auto& f : k.photos) files.add (f.getFullPathName());
     v.filesDropped (files, 0, 0);
-    CHECK (wait ([&] { return ! app.importer.busy() && app.bank.videos.size() == 3; }, 240), (int) app.bank.videos.size());
+    CHECK (wait ([&] { return ! app.importer.busy() && app.bank.videos.size() == 3 + k.photos.size(); }, 240), (int) app.bank.videos.size());
     CHECK (app.importer.state().failed == 1, app.importer.state().failed);
     app.importer.add (files);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
-    CHECK (app.bank.videos.size() == 3, "une video deja la ne doit pas revenir");
+    CHECK (app.bank.videos.size() == 3 + k.photos.size(), "une video deja la ne doit pas revenir");
     v.filesDropped ({ k.music.getFullPathName() }, 0, 0);
     CHECK (wait ([&] { return app.project.duration > 10; }, 60), "");
     CHECK (app.player.length() > 10, "");
@@ -412,7 +559,7 @@ static void testLikeUser (const Kit& k, const juce::File& home)
     log ("  clip entier de " + juce::String (seconds (o.out), 2) + " s, reprise terminee en " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000, 1) + " s");
     CHECK (std::abs (seconds (o.out) - app.project.duration) < .1, seconds (o.out) << " / " << app.project.duration);
     app.bank.removeVideo (app.bank.videos[0].id);
-    CHECK (app.bank.videos.size() == 2, "");
+    CHECK (app.bank.videos.size() == 2 + k.photos.size(), "");
     app.drawVersions();
     covers (app.project.versions[0], app.project.totalFrames());
     app.dirty = false;
@@ -439,6 +586,7 @@ int main (int argc, char** argv)
             for (auto& f : juce::File::getCurrentWorkingDirectory().getChildFile (demo).findChildFiles (juce::File::findFiles, false, "*.mp4")) kit.videos.push_back (f);
             App app;
             for (auto& f : kit.videos) app.bank.add (Importer::read (f, app.bank.newVideoId(), app.bank.folder(), app.bank.ai, {}));
+            for (auto& f : juce::File::getCurrentWorkingDirectory().getChildFile (demo).findChildFiles (juce::File::findFiles, false, "*.jpg")) app.bank.add (Importer::readStill (f, app.bank.newVideoId(), app.bank.folder(), app.bank.ai));
             for (auto& s : app.bank.shots)
             {
                 s.status = Status::ok; s.family = -1;
@@ -472,6 +620,7 @@ int main (int argc, char** argv)
         testRender (app, out);
         snapshots (app, out);
         app.dirty = false;
+        testPhotos (kit, home);
         testLikeUser (kit, home);
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

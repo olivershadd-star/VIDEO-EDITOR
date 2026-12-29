@@ -4,7 +4,8 @@ En bref : 1 Banque, 2 Morceau, 3 Montage, 4 Style, 5 Rendu. Les cinq écrans son
 
 
 1. BANQUE
-Dépose des vidéos ou un dossier entier n'importe où dans la fenêtre, même en vrac.
+Dépose des vidéos, des photos ou un dossier entier n'importe où dans la fenêtre, même en vrac.
+Photos acceptées : jpg, png, webp, bmp, tif, avif. Les HEIC d'iPhone doivent d'abord être converties en jpg.
 Chaque vidéo est coupée à chaque changement de plan. L'IA regarde les plans et forme les familles toute seule.
 - Passe la souris sur une vignette : elle bouge.
 - Écris dans la recherche avec tes mots : « un visage dans le noir », « de l'eau qui coule ».
@@ -13,7 +14,8 @@ Chaque vidéo est coupée à chaque changement de plan. L'IA regarde les plans e
 - « À vérifier » : plans flous, écrans de texte possibles, ou sur lesquels l'IA hésite.
 - « Écartés » : images noires, doublons, génériques. Rien n'est effacé, tu peux les reprendre.
 - « Reclasser » refait les familles automatiques. Ce que tu as nommé ou déplacé ne bouge pas.
-L'import peut être long. Tu peux continuer à travailler, ou le laisser tourner la nuit.
+- « Vidéos » et « Photos » ne montrent que l'un ou l'autre.
+L'import des vidéos peut être long, les photos vont très vite. Tu peux continuer à travailler, ou le laisser tourner la nuit.
 
 
 2. MORCEAU
@@ -35,7 +37,9 @@ Le texte :
 - V verrouille le plan sous le curseur, X le jette (il ne reviendra plus dans ce projet), R en tire un autre. Flèches : plan précédent, plan suivant.
 - Les quatre vignettes à droite sont des remplaçants : un clic suffit.
 - « Relancer cette version » ne touche pas aux plans verrouillés (contour ambre). « Ce bloc seulement » ne relance que le bloc sous le curseur.
-- Les potards : HASARD (part de surprise), VITESSE (rythme des coupes), RETOURS (images qui reviennent, comme un thème), TEXTE (poids du sens des phrases), SUPERPOSER (images l'une sur l'autre), NOIR (respirations). Ils agissent au prochain tirage.
+- Les potards : HASARD (part de surprise), VITESSE (rythme des coupes), RETOURS (images qui reviennent, comme un thème), TEXTE (poids du sens des phrases), SUPERPOSER (images l'une sur l'autre), NOIR (respirations), PHOTOS (à gauche que des vidéos, au milieu selon ce que contient ta banque, à droite que des photos). Ils agissent au prochain tirage.
+
+Les photos bougent toutes seules : zoom lent ou glissement dans les blocs calmes, secousses sur le kick et rafales de photos dans les blocs forts.
 
 
 4. STYLE
@@ -43,6 +47,7 @@ Six styles d'origine. Tout se modifie : durée des plans, moment des coupes, pas
 - Les effets se règlent en direct. Chacun est fixe, suit le kick, ou suit l'intensité.
 - « Ce bloc » donne à un seul bloc ses propres effets.
 - « Enregistrer sous » garde ton style pour tous tes projets. « Style au hasard » mélange tout.
+- « Photos en hauteur entières » : allumé, la photo est montrée en entier sur elle-même floutée. Éteint, elle remplit l'écran et la caméra la parcourt.
 
 
 5. RENDU
@@ -57,5 +62,5 @@ Espace lecture | Ctrl+Z annuler | Ctrl+Y rétablir | Ctrl+S enregistrer | molett
 
 
 CHANGER D'ORDINATEUR
-Copie le dossier Documents > ANKS Labs > Picture Forge, ton projet, ton morceau et tes vidéos.
-Si le programme ne retrouve plus les vidéos, le bouton « Retrouver les vidéos » apparaît dans la Banque : montre-lui le dossier.
+Copie le dossier Documents > ANKS Labs > Picture Forge, ton projet, ton morceau, tes vidéos et tes photos.
+Si le programme ne retrouve plus tes fichiers, le bouton « Retrouver les fichiers » apparaît dans la Banque : montre-lui le dossier.

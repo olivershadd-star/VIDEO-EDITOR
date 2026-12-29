@@ -22,6 +22,12 @@ Engine::Pool Engine::pool() const
         if (bank.usable (s) && ! project.thrown.count (s.id) && s.length >= 6) p.shots.push_back (&s);
     if (p.shots.empty())      // tout a ete jete : on repart de ce qui existe
         for (auto& s : bank.shots) if (bank.usable (s) && s.length >= 6) p.shots.push_back (&s);
+    // potard PHOTOS a fond d'un cote ou de l'autre : une seule sorte d'images, si elle existe
+    const float share = project.style.knobs[kPhotos];
+    const bool some = std::any_of (p.shots.begin(), p.shots.end(), [] (auto* s) { return s->photo; }), films = std::any_of (p.shots.begin(), p.shots.end(), [] (auto* s) { return ! s->photo; });
+    if (some && films && (share < 0.01f || share > 0.99f))
+        p.shots.erase (std::remove_if (p.shots.begin(), p.shots.end(), [share] (auto* s) { return s->photo == (share < 0.5f); }), p.shots.end());
+    for (auto* s : p.shots) p.photos += s->photo;
     // energie relative : le plan le plus agite de la banque vaut 1, le plus calme 0
     std::vector<size_t> o (p.shots.size());
     std::iota (o.begin(), o.end(), 0);
@@ -29,7 +35,7 @@ Engine::Pool Engine::pool() const
     p.energy.resize (o.size());
     for (size_t i = 0; i < o.size(); ++i)
         p.energy[o[i]] = 0.5f * (o.size() > 1 ? (float) i / (float) (o.size() - 1) : 0.5f) + 0.5f * p.shots[o[i]]->motion;
-    for (auto* s : p.shots) p.longest = juce::jmax (p.longest, (float) s->length);
+    for (auto* s : p.shots) { p.longest = juce::jmax (p.longest, (float) s->length); if (! s->photo) p.longestFilm = juce::jmax (p.longestFilm, (float) s->length); }
     return p;
 }
 
@@ -75,8 +81,8 @@ std::vector<float> Engine::scores (const Pool& p, int f0, int f1, const juce::St
     for (size_t i = 0; i < n; ++i)
     {
         const auto& s = *p.shots[i];
-        v[i] += 1.3f * (1.0f - std::abs (p.energy[i] - wanted) * 1.6f);
-        if (s.length < need) v[i] -= 1.6f * (1.0f - (float) s.length / (float) need);
+        v[i] += s.photo ? 0.95f : 1.3f * (1.0f - std::abs (p.energy[i] - wanted) * 1.6f);      // une photo prend l'energie qu'on lui donne
+        if (s.length < need) v[i] -= 1.6f * (1.0f - (float) s.length / (float) need) + (s.length < need * 0.4f ? 12.0f : 0.0f);      // meme au ralenti, il se figerait
         const auto last = mem.last.find (s.id);
         if (last != mem.last.end()) v[i] -= 3.2f * std::exp (-(float) std::abs (f0 - last->second) / patience);
         const auto uses = mem.uses.find (s.id);
@@ -158,13 +164,32 @@ int Engine::nextCut (int from, int limit, const float* knobs, Dice& dice) const
     return juce::jmin (limit, f);
 }
 
+void Engine::film (Clip& c, const Shot& s, Dice& dice) const
+{
+    const int bi = project.blockAt (toSeconds (c.f0) + 0.02);
+    const int type = bi >= 0 ? project.blocks[(size_t) bi].type : (int) bVerse;
+    const float force = bi >= 0 ? project.blocks[(size_t) bi].intensity : 0.5f;
+    const bool calm = type == bBreak || type == bIntro || type == bEnd || type == bBridge, strong = type == bChorus || type == bDrop;
+    c.aimX = dice.range (-0.5f, 0.5f);
+    c.aimY = dice.range (-0.6f, 0.2f);             // plutot vers le haut : c'est la que sont les visages
+    const float x = dice.f();
+    if (calm)        { c.move = x < 0.38f ? mvIn : (x < 0.62f ? mvOut : (x < 0.82f ? mvAcross : mvBack)); c.moveAmount = dice.range (0.25f, 0.6f); }
+    else if (strong || c.length() < 14) { c.move = x < 0.62f ? mvPunch : (x < 0.82f ? mvIn : mvOut); c.moveAmount = c.move == mvPunch ? dice.range (0.1f, 0.35f + 0.65f * force) : 1.0f; }
+    else             { c.move = x < 0.45f ? mvIn : (x < 0.75f ? mvOut : (x < 0.9f ? mvAcross : mvPunch)); c.moveAmount = dice.range (0.4f, 0.85f); }
+    c.speed = 1;
+    c.reverse = false;
+    juce::ignoreUnused (s);
+}
+
 void Engine::place (Clip& c, int shotId, Dice& dice) const
 {
     const auto* s = bank.shot (shotId);
     c.shot = s ? shotId : -1;
     c.offset = 0;
     c.reverse = false;
+    c.move = mvNone;
     if (s == nullptr) return;
+    if (s->photo) { film (c, *s, dice); return; }
     const int len = c.length();
     if (c.speed * (float) len > (float) s->length) c.speed = juce::jmax (0.35f, (float) s->length / (float) juce::jmax (1, len));
     const int need = juce::jmin (s->length, (int) std::ceil (len * c.speed) + 1);
@@ -190,6 +215,9 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
     if (flavour == 1) knobs[kRandom] = juce::jmin (1.0f, knobs[kRandom] + 0.3f);
     if (flavour == 2) { knobs[kSpeed] = juce::jmin (1.0f, knobs[kSpeed] + 0.22f); knobs[kOverlay] *= 0.6f; }
     Dice dice (seed);
+    // au milieu, les photos sortent selon leur nombre dans la banque ; le potard tire d'un cote ou de l'autre
+    const float natural = (float) p.photos / (float) p.shots.size(), knob = project.style.knobs[kPhotos];
+    const float photoShare = p.photos == 0 ? 0.0f : (knob <= 0.5f ? natural * 2 * knob : natural + (1 - natural) * (knob - 0.5f) * 2);
 
     // 1. Ce qui est garde : hors de la zone, ou verrouille
     std::vector<Cell> cells;
@@ -244,9 +272,17 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
             // un plan ne peut pas durer plus que ce que la banque sait fournir (ralenti compris)
             e = juce::jmin (e, a + juce::jmax (6, (int) (p.longest / 0.4f)));
             if (b - e < 3) e = b;
-            Cell c { a, e, lineAt (a), false, {} };
-            c.clip.f0 = a; c.clip.f1 = e;
-            cut.push_back (c);
+            // rafale : dans les moments forts, une case devient parfois plusieurs photos tres courtes
+            const int bi = project.blockAt (toSeconds (a) + 0.02), type = bi >= 0 ? project.blocks[(size_t) bi].type : (int) bVerse, line = lineAt (a);
+            const bool strong = type == bChorus || type == bDrop || type == bRise;
+            int parts = 1;
+            if (strong && line < 0 && e - a >= 12 && p.photos >= 5 && dice.chance (0.10f + 0.35f * photoShare)) parts = juce::jlimit (3, 6, (e - a) / 4);
+            for (int k = 0; k < parts; ++k)
+            {
+                Cell c { a + (e - a) * k / parts, a + (e - a) * (k + 1) / parts, line, false, {}, parts > 1 };
+                c.clip.f0 = c.f0; c.clip.f1 = c.f1;
+                cut.push_back (c);
+            }
             a = e;
         }
     };
@@ -280,7 +316,7 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
         const bool calm = type == bBreak || type == bIntro || type == bEnd || type == bBridge;
         const auto* line = c.line >= 0 ? &project.lines[(size_t) c.line] : nullptr;
 
-        if (! textFirst && ! line && dice.chance (knobs[kBlack] * (calm ? 0.22f : 0.06f)) && c.f1 - c.f0 < 3 * fps && i > 0 && cut[i - 1].clip.shot >= 0)
+        if (! textFirst && ! line && ! c.burst && dice.chance (knobs[kBlack] * (calm ? 0.22f : 0.06f)) && c.f1 - c.f0 < 3 * fps && i > 0 && cut[i - 1].clip.shot >= 0)
         {
             c.clip.shot = -1;
             c.clip.why = "respiration noire";
@@ -290,7 +326,7 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
         c.clip.speed = calm ? (dice.chance (0.5f) ? dice.range (0.5f, 0.85f) : 1.0f) : (dice.chance (0.22f) ? dice.range (1.15f, 1.7f) : 1.0f);
 
         int chosen = -1;
-        if (! textFirst && ! line && block && firstBlock.count (type) && firstBlock[type] != bi && dice.chance (knobs[kReturns] * 0.75f))
+        if (! textFirst && ! line && ! c.burst && block && firstBlock.count (type) && firstBlock[type] != bi && dice.chance (knobs[kReturns] * 0.75f))
         {   // retour : l'image vue la premiere fois revient, retournee ou plus serree
             auto& f = firstOfType[type];
             if (! f.empty())
@@ -311,8 +347,15 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
             auto v = scores (p, c.f0, c.f1, line ? line->clean() : juce::String(), neighbour (i, -1), neighbour (i, 1), mem, knobs);
             if (line && line->family >= 0)
                 for (size_t k = 0; k < v.size(); ++k) if (p.shots[k]->family == line->family) v[k] += 8.0f;
+            if (p.photos > 0 && p.photos < (int) p.shots.size())
+            {
+                const bool photo = c.burst || dice.chance (photoShare) || p.longestFilm < (float) (c.f1 - c.f0) * 0.4f;
+                if (textFirst) { for (size_t k = 0; k < v.size(); ++k) if (p.shots[k]->photo) v[k] += (knob - 0.5f) * 2.5f; }      // pour une phrase, le sens passe d'abord
+                else for (size_t k = 0; k < v.size(); ++k) if (p.shots[k]->photo != photo) v[k] -= 30.0f;
+            }
             chosen = pick (p, v, textFirst ? knobs[kRandom] * 0.45f : knobs[kRandom], dice);
             c.clip.why = line ? tr ("pour la phrase « ") + line->clean() + tr (" »") : tr ("énergie du bloc ") + blockName (type);
+            if (c.burst) c.clip.why = tr ("rafale de photos");
         }
         if (block && ! line)
         {
@@ -320,7 +363,7 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
             if (firstBlock[type] == bi) firstOfType[type].push_back (chosen);
         }
         place (c.clip, chosen, dice);
-        if (c.clip.length() <= 36 && dice.chance (0.10f * knobs[kRandom])) c.clip.reverse = true;
+        if (const auto* q = bank.shot (chosen); q && ! q->photo && c.clip.length() <= 36 && dice.chance (0.10f * knobs[kRandom])) c.clip.reverse = true;
         remember (c.clip);
     };
     for (size_t i = 0; i < cut.size(); ++i) if (! cut[i].fixed && cut[i].line >= 0) fillCell (i, true);
@@ -331,7 +374,7 @@ Version Engine::make (juce::int64 seed, int flavour, const Version* base, int f0
     std::vector<bool> fresh;
     for (auto& c : cut) fresh.push_back (! (c.fixed && c.line < 0));
     for (int i = 0; i < (int) out.clips.size(); ++i)
-        if (fresh[(size_t) i]) dress (out.clips, i, i + 1, knobs, p, dice);
+        if (fresh[(size_t) i] && ! cut[(size_t) i].burst) dress (out.clips, i, i + 1, knobs, p, dice);
     return out;
 }
 
@@ -375,7 +418,7 @@ void Engine::dress (std::vector<Clip>& clips, int first, int last, const float* 
                 // une image claire se pose en lumiere, une sombre en ombre
                 c.overlay = w < 0.18f ? ovInset : (o->light > 0.5f && mine && mine->light > 0.35f ? ovMultiply : ovScreen);
                 c.overlayAmount = c.overlay == ovInset ? dice.range (0.3f, 0.42f) : dice.range (0.35f, 0.75f);
-                c.overlayOffset = dice.i (juce::jmax (1, o->length - len));
+                c.overlayOffset = o->photo ? 0 : dice.i (juce::jmax (1, o->length - len));
                 break;
             }
         }
@@ -479,12 +522,12 @@ juce::String Engine::check (const Bank& bank, const Project& p, const Version& v
     if (! p.lines.empty()) waiting == 0 ? good.add (tr ("Toutes les phrases sont calées")) : watch.add (juce::String (waiting) + tr (" phrase(s) pas encore calée(s) sur le morceau"));
     int lost = 0;
     for (auto id : videos) if (const auto* q = bank.video (id); q && ! juce::File (q->path).existsAsFile()) ++lost;
-    lost + gone == 0 ? good.add (tr ("Toutes les vidéos d'origine sont là")) : watch.add (juce::String (lost + gone) + tr (" vidéo(s) d'origine introuvable(s) : bouton Retrouver, dans la Banque"));
+    lost + gone == 0 ? good.add (tr ("Tous les fichiers d'origine sont là")) : watch.add (juce::String (lost + gone) + tr (" fichier(s) d'origine introuvable(s) : bouton Retrouver, dans la Banque"));
     int most = 0;
     for (auto& u : uses) most = juce::jmax (most, u.second);
-    if (most > 4) watch.add ("Un plan revient " + juce::String (most) + tr (" fois : ajoute des vidéos, ou baisse Retours"));
+    if (most > 4) watch.add ("Un plan revient " + juce::String (most) + tr (" fois : ajoute des images, ou baisse Retours"));
     else if (! uses.empty()) good.add (tr ("Pas de plan trop répété"));
     juce::ignoreUnused (blacks, timed);
-    return juce::String (v.clips.size()) + " plans, " + juce::String (uses.size()) + tr (" images différentes, ") + juce::String (videos.size()) + tr (" vidéos");
+    return juce::String (v.clips.size()) + " plans, " + juce::String (uses.size()) + tr (" images différentes, ") + juce::String (videos.size()) + tr (" fichiers");
 }
 }

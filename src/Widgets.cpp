@@ -209,7 +209,7 @@ void ShotGrid::paint (juce::Graphics& g)
         {
             auto t = c.removeFromBottom (20).reduced (6, 0);
             g.setFont (Pal::sans (12)); g.setColour (Pal::dim);
-            g.drawText (juce::String (s->length / (double) fps, 1).replaceCharacter ('.', ',') + " s", t.removeFromRight (38), juce::Justification::centredRight);
+            g.drawText (s->photo ? juce::String ("photo") : juce::String (s->length / (double) fps, 1).replaceCharacter ('.', ',') + " s", t.removeFromRight (38), juce::Justification::centredRight);
             g.setColour (Pal::text);
             g.drawFittedText (s->status == Status::ok ? app.bank.familyName (s->family) : s->reason, t, juce::Justification::centredLeft, 1, .8f);
         }
@@ -246,11 +246,13 @@ void ShotPlayer::setShot (int id) { if (id == shot) return; shot = id; frame = 0
 void ShotPlayer::timerCallback()
 {
     if (! isShowing() || ! moving) return;
-    if (const auto* s = app.bank.shot (shot)) { frame = (frame + 1) % juce::jmax (1, s->length); image = app.bank.picture (s->video, s->start + frame); repaint(); }
+    if (const auto* s = app.bank.shot (shot); s && ! s->photo) { frame = (frame + 1) % juce::jmax (1, s->length); image = app.bank.picture (s->video, s->start + frame); repaint(); }
 }
 void ShotPlayer::paint (juce::Graphics& g)
 {
-    drawShot (g, getLocalBounds(), image);
+    const auto* s = app.bank.shot (shot);
+    if (s && s->photo && image.isValid()) { g.fillAll (juce::Colour (0xff060607)); g.drawImage (image, getLocalBounds().toFloat(), juce::RectanglePlacement::centred); }
+    else drawShot (g, getLocalBounds(), image);
     g.setColour (Pal::edge); g.drawRect (getLocalBounds(), 1);
 }
 

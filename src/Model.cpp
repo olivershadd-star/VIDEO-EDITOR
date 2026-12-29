@@ -26,7 +26,7 @@ juce::String transitionName (int t)
 }
 juce::String knobName (int k)
 {
-    static const char* n[] { "HASARD", "VITESSE", "RETOURS", "TEXTE", "SUPERPOSER", "NOIR" };
+    static const char* n[] { "HASARD", "VITESSE", "RETOURS", "TEXTE", "SUPERPOSER", "NOIR", "PHOTOS" };
     return n[juce::jlimit (0, numKnobs - 1, k)];
 }
 juce::String fxName (int f)
@@ -222,7 +222,7 @@ static juce::var clipToVar (const Clip& c)
 {
     return obj ({ { "a", c.f0 }, { "b", c.f1 }, { "plan", c.shot }, { "depart", c.offset }, { "vitesse", c.speed }, { "arriere", c.reverse }, { "miroir", c.mirror },
                   { "zoom", c.zoom }, { "passage", c.transition }, { "passageDuree", c.transitionFrames }, { "dessus", c.overlay }, { "dessusPlan", c.overlayShot },
-                  { "dessusDepart", c.overlayOffset }, { "dessusForce", c.overlayAmount }, { "verrou", c.locked }, { "raison", c.why } });
+                  { "dessusDepart", c.overlayOffset }, { "dessusForce", c.overlayAmount }, { "verrou", c.locked }, { "raison", c.why }, { "camera", c.move }, { "cameraForce", c.moveAmount }, { "viseX", c.aimX }, { "viseY", c.aimY } });
 }
 static Clip clipFromVar (const juce::var& v)
 {
@@ -231,6 +231,7 @@ static Clip clipFromVar (const juce::var& v)
     c.speed = juce::jlimit (0.1f, 8.0f, num (v, "vitesse", 1)); c.reverse = (bool) v["arriere"]; c.mirror = (bool) v["miroir"]; c.zoom = juce::jlimit (1.0f, 4.0f, num (v, "zoom", 1));
     c.transition = juce::jlimit (0, numTransitions - 1, whole (v, "passage", 0)); c.transitionFrames = juce::jmax (0, whole (v, "passageDuree", 0));
     c.overlay = juce::jlimit (0, 3, whole (v, "dessus", 0)); c.overlayShot = whole (v, "dessusPlan", -1); c.overlayOffset = whole (v, "dessusDepart", 0);
+    c.move = juce::jlimit (0, numMoves - 1, whole (v, "camera", 0)); c.moveAmount = juce::jlimit (0.0f, 1.0f, num (v, "cameraForce", 0)); c.aimX = juce::jlimit (-1.0f, 1.0f, num (v, "viseX", 0)); c.aimY = juce::jlimit (-1.0f, 1.0f, num (v, "viseY", 0));
     c.overlayAmount = num (v, "dessusForce", 0); c.locked = (bool) v["verrou"]; c.why = v["raison"].toString();
     return c;
 }
@@ -244,7 +245,7 @@ juce::var Project::toVar() const
                   { "kicks", list (kicks, same) }, { "onde", juce::Base64::toBase64 (w.getData(), w.getSize()) },
                   { "blocs", list (blocks, [] (const Block& b) { return obj ({ { "a", b.t0 }, { "b", b.t1 }, { "type", b.type }, { "intensite", b.intensity }, { "effetsPropres", b.ownFx }, { "effets", fxToVar (b.fx) } }); }) },
                   { "texte", list (lines, [] (const Line& l) { return obj ({ { "t", l.text }, { "a", l.t0 }, { "b", l.t1 }, { "plan", l.shot }, { "famille", l.family } }); }) },
-                  { "style", style.toVar() }, { "actuelle", current }, { "afficheTexte", showText }, { "jetes", list (thrown, same) },
+                  { "style", style.toVar() }, { "actuelle", current }, { "afficheTexte", showText }, { "photosEntieres", wholePhotos }, { "jetes", list (thrown, same) },
                   { "versions", list (versions, [] (const Version& x) { return obj ({ { "nom", x.name }, { "tirage", x.seed }, { "caractere", x.flavour }, { "gardee", x.kept }, { "plans", list (x.clips, clipToVar) } }); }) } });
 }
 
@@ -258,6 +259,7 @@ Project Project::fromVar (const juce::var& v)
     p.firstBeat = (double) v["premierTemps"];
     p.barPhase = whole (v, "mesure", 0);
     p.showText = v.hasProperty ("afficheTexte") ? (bool) v["afficheTexte"] : true;
+    p.wholePhotos = v.hasProperty ("photosEntieres") ? (bool) v["photosEntieres"] : true;
     p.current = whole (v, "actuelle", 0);
     if (auto* a = v["kicks"].getArray()) for (auto& x : *a) p.kicks.push_back ((double) x);
     juce::MemoryOutputStream m;

@@ -94,7 +94,7 @@ private:
     void timerCallback() override;
     std::vector<Project> past, future;
     Compositor compositor;
-    struct Held { int video = -1, index = -1; Frame frame; };
+    struct Held { int video = -1, index = -1; bool whole = true; Frame frame; };
     std::map<int, Held> held;
     bool analysing = false;
     int sinceSafety = 0;

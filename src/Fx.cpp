@@ -108,13 +108,41 @@ bool Compositor::layer (const Clip& c, int index, bool overlay, const Bank& bank
     // Cadrage : zoom, tremblement, miroir, bandes deplacees
     const float zf = overlay ? 0.0f : now.amount[fxZoom], sf = overlay ? 0.0f : now.amount[fxShake], df = overlay ? 0.0f : now.amount[fxDistort];
     const float progress = (float) local / (float) juce::jmax (1, c.length());
-    const float zoom = juce::jmax (1.0f, (overlay ? 1.0f : c.zoom) * (1.0f + zf * (0.10f + 0.10f * progress)) * (1.0f + sf * 0.05f));
+    // Une photo est filmee : la camera avance, recule ou glisse, et sursaute sur le kick dans les moments forts
+    float camera = 1, aimX = 0, aimY = 0;
+    if (s->photo)
+    {
+        const float x = juce::jlimit (0.0f, 1.0f, (float) (now.frame - c.f0) / (float) (c.length() + 25)), e = x * x * (3 - 2 * x), soft = c.length() > 50 ? 0.5f * (x + e) : x;
+        const int move = overlay ? (c.f0 % 2 ? mvIn : mvOut) : c.move;
+        const float k = overlay ? 0.5f : c.moveAmount;
+        aimX = overlay ? 0 : c.aimX; aimY = overlay ? 0 : c.aimY;
+        switch (move)
+        {
+            case mvIn:     camera = 1.02f + 0.30f * k * soft; break;
+            case mvOut:    camera = 1.02f + 0.30f * k * (1 - soft); break;
+            case mvAcross: camera = 1.06f + 0.16f * k; aimX = (aimX < 0 ? -1.0f : 1.0f) * (0.9f - 1.8f * soft); aimY = (aimY < 0 ? -1.0f : 1.0f) * (0.75f - 1.5f * soft); break;
+            case mvBack:   camera = 1.06f + 0.16f * k; aimX = (aimX < 0 ? -1.0f : 1.0f) * (1.8f * soft - 0.9f); aimY *= 0.5f; break;
+            case mvPunch:
+            {
+                const float t = (float) (now.frame - c.f0) / fps, shock = juce::jmax (std::exp (-t * 9), now.kick * 0.7f);
+                camera = 1.05f + 0.5f * k * juce::jmin (1.0f, std::abs (c.aimX) + 0.3f) + 0.14f * shock + 0.12f * x;
+                aimX = juce::jlimit (-1.0f, 1.0f, aimX + 0.12f * shock * (chance (now.frame, 21) * 2 - 1));
+                aimY = juce::jlimit (-1.0f, 1.0f, aimY + 0.12f * shock * (chance (now.frame, 22) * 2 - 1));
+                break;
+            }
+            default: break;
+        }
+    }
+    const float zoom = juce::jmax (1.0f, camera * (overlay ? 1.0f : c.zoom) * (1.0f + zf * (0.10f + 0.10f * progress)) * (1.0f + sf * 0.05f));
     const float dx = sf * 0.022f * w * (chance (now.frame, 1) * 2 - 1), dy = sf * 0.022f * w * (chance (now.frame, 2) * 2 - 1);
     const bool mirror = c.mirror && ! overlay;
-    const bool plain = zoom < 1.0005f && ! mirror && df < 0.01f && src->w == w && src->h == h;
+    const bool plain = ! s->photo && zoom < 1.0005f && ! mirror && df < 0.01f && src->w == w && src->h == h;
     Crew::get().rows (h, [&] (int y0, int y1)
     {
-        const float kx = (float) src->w / w / zoom, ky = (float) src->h / h / zoom;
+        // une photo garde ses proportions : la fenetre se promene dans ce qui depasse
+        const float fit = juce::jmin ((float) src->w / w, (float) src->h / h);
+        const float kx = (s->photo ? fit : (float) src->w / w) / zoom, ky = (s->photo ? fit : (float) src->h / h) / zoom;
+        const float cx = src->w * 0.5f + aimX * juce::jmax (0.0f, (src->w - w * kx) * 0.5f), cy = src->h * 0.5f + aimY * juce::jmax (0.0f, (src->h - h * ky) * 0.5f);
         for (int y = y0; y < y1; ++y)
         {
             auto* o = out.row (y);
@@ -124,7 +152,7 @@ bool Compositor::layer (const Clip& c, int index, bool overlay, const Bank& bank
                 for (int x = 0; x < w * 3; ++x) o[x] = lut[q[x]];
                 continue;
             }
-            const float sy = juce::jlimit (0.0f, (float) src->h - 1.001f, src->h * 0.5f + (y + 0.5f - h * 0.5f + dy) * ky - 0.5f);
+            const float sy = juce::jlimit (0.0f, (float) src->h - 1.001f, cy + (y + 0.5f - h * 0.5f + dy) * ky - 0.5f);
             float shift = 0;
             if (df > 0.01f)
             {
@@ -134,7 +162,7 @@ bool Compositor::layer (const Clip& c, int index, bool overlay, const Bank& bank
             const int iy = (int) sy, fy = (int) ((sy - iy) * 256);
             const auto *r0 = src->row (iy), *r1 = src->row (juce::jmin (src->h - 1, iy + 1));
             const int maxX = (src->w - 1) * 65536 - 1;
-            const float startX = src->w * 0.5f + (0.5f - w * 0.5f + dx) * kx - 0.5f + shift;
+            const float startX = cx + (0.5f - w * 0.5f + dx) * kx - 0.5f + shift;
             const int step = (int) (kx * 65536.0f);
             int fx = (int) (startX * 65536.0f);
             for (int x = 0; x < w; ++x, fx += step)
