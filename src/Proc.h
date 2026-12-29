@@ -16,6 +16,7 @@ public:
     bool writeFully (const void* data, size_t bytes);
     void closeWrite();
     int wait();                                        // code de sortie
+    bool finished (int ms);                            // attend un peu ; vrai quand l'outil a fini
     void kill();
     static juce::String runForText (const juce::StringArray& args, bool errors, int* exitCode = nullptr);
 

@@ -1,6 +1,7 @@
 ﻿PICTURE FORGE - MODE D'EMPLOI
 
 En bref : 1 Banque, 2 Morceau, 3 Montage, 4 Style, 5 Rendu. Les cinq écrans sont dans l'ordre du travail.
+Avec une carte graphique (ou sur un PC loué), commence par le bouton « Carte », en haut à droite : « Tester la carte ».
 
 
 1. BANQUE
@@ -25,6 +26,7 @@ Voir et corriger le découpage : bouton « Scènes », en bas (ou double-clic su
 - Exporter : chaque scène devient un fichier mp4 avec son son, dans un nouveau dossier. Tes vidéos d'origine ne sont jamais modifiées.
 - Un montage déjà tiré garde ses plans, même si tu changes les coupes ensuite.
 L'import des vidéos peut être long, les photos vont très vite. Tu peux continuer à travailler, ou le laisser tourner la nuit.
+Si le programme ou la machine s'arrête en plein import, il reprend au démarrage suivant. La vidéo en cours repart de son début.
 
 
 2. MORCEAU
@@ -55,7 +57,7 @@ Retoucher un plan : bouton « Retoucher ce plan », ou touche E. Un plan retouch
 - Temps : départ, vitesse, marche arrière, arrêt sur image. « Plus court » et « Plus long » déplacent la coupe d'un demi-temps. « Moment fort » démarre là où il se passe quelque chose.
 - Couleur : neuf réglages, et « Correction auto ». Double-clic sur un réglage : retour à zéro.
 - Dessus : une autre image posée sur le plan, de six façons.
-- Sujet : détache la personne ou l'objet de son fond. Marche bien quand le sujet est net. Sur une vidéo, le contour peut bouger et le rendu est plus long.
+- Sujet : détache la personne ou l'objet de son fond. Une personne est suivie d'image en image. Pour un animal, un objet ou une photo, le détourage fin demande la carte graphique ; sans elle, le contour est plus grossier.
 - Passage : comment on arrive sur ce plan. Raccourci : clique entre deux plans dans la frise. « Automatique » laisse choisir le programme.
 - Effets : des effets rien que pour ce plan.
 - « Copier », puis « Coller » sur un plan, une famille, un bloc ou tout le clip. « Remettre à zéro » efface la retouche.
@@ -78,7 +80,18 @@ Dix styles d'origine. Tout se modifie : durée des plans, moment des coupes, pas
 Compare les trois versions. « Garder » protège une version des prochains tirages.
 - « Essai de 20 s » calcule un extrait à partir du curseur : à faire avant de lancer le clip entier.
 - « Rendu final » relit tes vidéos d'origine en pleine qualité. Sans carte graphique c'est long : lance-le le soir.
+- « Taille » : 1080p pour publier, 720p pour aller vite, 4K si ta machine est solide.
+- « Ralentis fluides » : des images sont dessinées entre celles des plans ralentis. L'aperçu ne les montre pas, l'essai de 20 s oui. Éteint, rien n'est inventé.
 - Si le rendu est coupé, relance-le : il reprend au dernier bloc fini.
+
+
+CARTE GRAPHIQUE
+Bouton « Carte », en haut à droite. « Tester la carte » dure une ou deux minutes : chaque travail est fait par le processeur puis par la carte.
+La carte n'est choisie que si elle donne le même résultat, plus vite. Le menu à droite de chaque ligne force un choix.
+- Refais le test si tu changes de machine : les réglages sont gardés avec le nom de la carte.
+- Fais-le quand aucun import ni rendu ne tourne, sinon les durées sont fausses.
+- Si la carte lâche en plein travail, le processeur prend la suite et la ligne le dit.
+- « Deuxième avis sur les coupes » sert aux prochains imports. Pour une vidéo déjà là : « Redécouper ».
 
 
 RACCOURCIS
@@ -86,5 +99,6 @@ Espace lecture | Ctrl+Z annuler | Ctrl+Y rétablir | Ctrl+S enregistrer | molett
 
 
 CHANGER D'ORDINATEUR
-Copie le dossier Documents > ANKS Labs > Picture Forge, ton projet, ton morceau, tes vidéos et tes photos.
+Pour un seul clip : menu Projet > « Emporter le projet ». Tu obtiens un dossier avec la musique, le montage et seulement les scènes utilisées. Copie-le sur l'autre machine, puis Projet > Ouvrir, et choisis « projet.pforge » dedans. Garde ce dossier : le rendu relit les scènes qui s'y trouvent.
+Pour tout déménager : copie le dossier Documents > ANKS Labs > Picture Forge, ton projet, ton morceau, tes vidéos et tes photos.
 Si le programme ne retrouve plus tes fichiers, le bouton « Retrouver les fichiers » apparaît dans la Banque : montre-lui le dossier.

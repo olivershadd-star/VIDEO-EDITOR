@@ -17,7 +17,7 @@ Prends le fichier **Picture-Forge-…-Windows.zip**, décompresse-le en entier, 
 3. **Montage.** Il tire trois versions. Tu gardes, tu jettes, tu verrouilles, tu relances. Les photos sont mises en mouvement : zooms, glissements, secousses au kick, rafales.
 4. **Retouche.** Chaque plan se règle à la main : cadre, vitesse, couleur, superposition, détourage, passage, effets.
 5. **Style.** Dix styles d'origine, cinquante effets qui peuvent suivre le kick, les basses ou les aigus, vingt-trois passages, et tes propres recettes.
-6. **Rendu.** Le clip final est calculé en 1080p depuis tes fichiers d'origine, avec ton morceau. Un clip entier rien qu'avec des photos, c'est possible.
+6. **Rendu.** Le clip final est calculé en 1080p ou en 4K depuis tes fichiers d'origine, avec ton morceau. Un clip entier rien qu'avec des photos, c'est possible.
 
 | Banque | Morceau |
 |---|---|
@@ -33,18 +33,19 @@ Prends le fichier **Picture-Forge-…-Windows.zip**, décompresse-le en entier, 
 
 ## Bon à savoir
 
-- Windows 10 ou 11, 64 bits. Pas besoin de carte graphique, mais le rendu final est alors long : lance-le le soir.
+- Windows 10 ou 11, 64 bits. Une carte graphique est utilisée si elle fait mieux que le processeur : bouton « Carte », puis « Tester la carte ». Sans elle, tout marche, mais le rendu final est long : lance-le le soir.
+- Pour finir un clip sur une autre machine : Projet > « Emporter le projet ».
 - La banque prend environ 1,5 Go par heure de vidéo. Tes fichiers d'origine ne sont jamais modifiés.
-- L'IA trie, cherche et propose. Elle ne fabrique aucune image.
+- L'IA trie, cherche et propose. Elle ne fabrique aucune image, sauf si tu allumes « Ralentis fluides » : elle dessine alors les images entre deux images.
 - Avant de publier un clip, vérifie que tu as le droit d'utiliser les vidéos et les photos que tu as téléchargées.
 - Le [mode d'emploi](docs/MODE_EMPLOI.txt) est aussi dans le zip.
 
 ## Licence
 
-Picture Forge est libre (AGPL-3.0). Il s'appuie sur JUCE, FFmpeg, ONNX Runtime, CLIP, YuNet et U²-Net : détails dans [LICENCES_TIERS.md](LICENCES_TIERS.md).
+Picture Forge est libre (AGPL-3.0). Il s'appuie sur JUCE, FFmpeg, ONNX Runtime, CLIP, YuNet, U²-Net, BiRefNet, Robust Video Matting, TransNetV2 et RIFE : détails dans [LICENCES_TIERS.md](LICENCES_TIERS.md).
 
 <details><summary>Pour compiler soi-même</summary>
 
-Il faut CMake, un compilateur C++20, les sources de JUCE 8 et ONNX Runtime. La recette complète est dans `.github/workflows/windows.yml`. Le dossier `IA` se fabrique avec `tools/fabriquer_ia.py`. Les essais automatiques : `pf_tests essais`.
+Il faut CMake, un compilateur C++20, les sources de JUCE 8 et ONNX Runtime. La recette complète est dans `.github/workflows/windows.yml`. Le dossier `IA` se fabrique avec les scripts de `tools`. Les essais automatiques : `pf_tests essais`.
 
 </details>

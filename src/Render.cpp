@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "Card.h"
 
 namespace pf
 {
@@ -12,7 +13,10 @@ struct Stream
     int index = -1, shot = -1, start = -1;
     bool dead = false;
     std::shared_ptr<Frame> still;       // photo
-    int layer = 0;
+    std::function<juce::StringArray()> retry;       // la meme lecture sans la carte
+    int source = 0, layer = 0, given = 0;           // given : nombre d'images du ralenti fluide, 0 si la lecture est normale
+    juce::File folder;                  // images du ralenti, effacees avec lui
+    ~Stream() { proc.kill(); if (folder != juce::File()) folder.deleteRecursively(); }
 };
 }
 
@@ -38,7 +42,8 @@ void RenderJob::say (const juce::String& m, float p) { const juce::ScopedLock sl
 
 void RenderJob::run()
 {
-    const bool ok = work();
+    bool ok = work();
+    if (! ok && again && ! threadShouldExit()) ok = work();      // la carte a lache : on recommence avec le processeur
     const juce::ScopedLock sl (lock);
     now.running = false;
     now.ok = ok;
@@ -51,6 +56,8 @@ bool RenderJob::work()
 {
     const auto& bank = source->bank;
     const auto ff = ffmpegFile();
+    auto& card = Card::get();
+    again = false;
     if (! ff.existsAsFile()) { say (tr ("FFmpeg est introuvable (dossier Outils)")); return false; }
     const int total = project.totalFrames(), W = options.w, H = options.h;
     const int first = juce::jlimit (0, total, options.f0), last = options.f1 < 0 ? total : juce::jlimit (first, total, options.f1);
@@ -62,7 +69,7 @@ bool RenderJob::work()
     print.name.clear();
     Project one = print;
     one.versions = { version };
-    const auto id = juce::String::toHexString ((juce::JSON::toString (one.toVar(), true) + juce::String (W) + (options.text ? "t" : "-") + juce::String (first) + "-" + juce::String (last)).hashCode64());
+    const auto id = juce::String::toHexString ((juce::JSON::toString (one.toVar(), true) + juce::String (W) + (options.text ? "t" : "-") + juce::String (first) + "-" + juce::String (last) + (card.writer() == "libx264" ? juce::String() : card.writer())).hashCode64());
     const auto workDir = userFolder().getChildFile ("Rendu en cours").getChildFile (id);
     if (! workDir.createDirectory()) { say (tr ("Écriture impossible dans Documents")); return false; }
 
@@ -80,6 +87,7 @@ bool RenderJob::work()
 
     const auto& clips = version.clips;
     if (std::any_of (clips.begin(), clips.end(), [] (auto& c) { return c.touch.cutout != cuNone; })) { say (tr ("Je prépare le détourage")); source->ai.loadEyes (modelFolder()); }
+    source->bank.ai.arrange();
     bank.cutter->wait = true;
     const double began = juce::Time::getMillisecondCounterHiRes();
     int computed = 0, skipped = 0, lost = 0;
@@ -112,13 +120,17 @@ bool RenderJob::work()
         draft.deleteFile();
 
         Proc encoder;
-        if (! encoder.start ({ ff.getFullPathName(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", juce::String (W) + "x" + juce::String (H), "-r", juce::String (fps), "-i", "-",
-                               "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                               "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-g", "50", draft.getFullPathName() }, Proc::write))
+        juce::StringArray enc { ff.getFullPathName(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", juce::String (W) + "x" + juce::String (H), "-r", juce::String (fps), "-i", "-", "-an" };
+        enc.addArray (card.writing());
+        enc.addArray ({ "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-g", "50", draft.getFullPathName() });
+        auto encoderFailed = [&] (const juce::String& m)
         {
-            say (tr ("L'encodeur n'a pas démarré"));
+            encoder.kill(); draft.deleteFile();
+            if (card.on (Card::tWrite) && workDir.getBytesFreeOnVolume() > 500000000) { card.failed (Card::tWrite, "encodage"); again = true; }
+            say (m);
             return false;
-        }
+        };
+        if (! encoder.start (enc, Proc::write)) return encoderFailed (tr ("L'encodeur n'a pas démarré"));
         std::map<int, std::unique_ptr<Stream>> streams;
         auto open = [&] (const Compositor::Ask& a)
         {
@@ -134,16 +146,58 @@ bool RenderJob::work()
             if (v == nullptr || ! juce::File (v->path).existsAsFile()) { s->dead = true; ++lost; return s.get(); }
             auto filter = frameFilter (*v, W, H);
             if (a.reverse) filter << ",trim=end_frame=" << a.span << ",reverse";
-            if (! s->proc.start ({ ff.getFullPathName(), "-hide_banner", "-nostdin", "-loglevel", "error", "-threads", "2", "-ss", juce::String (toSeconds (a.start), 3), "-i", v->path, "-an", "-sn",
-                                   "-vf", filter, "-frames:v", juce::String (a.span), "-f", "rawvideo", "-pix_fmt", "bgr24", "-" }, Proc::read)) { s->dead = true; ++lost; }
+            const juce::StringArray raw { "-f", "rawvideo", "-pix_fmt", "bgr24", "-" };
+            auto reader = [&, path = v->path, filter, start = a.start, span = a.span] (bool byCard)
+            {
+                juce::StringArray c { ff.getFullPathName(), "-hide_banner", "-nostdin", "-loglevel", "error", "-threads", "2" };
+                if (byCard) c.addArray (card.reading (Card::tSeek));
+                c.addArray ({ "-ss", juce::String (toSeconds (start), 3), "-i", path, "-an", "-sn", "-vf", filter, "-frames:v", juce::String (span) });
+                return c;
+            };
+            if (a.smooth && a.span > 1)
+            {   // les images du plan partent sur le disque, les images qui manquent sont dessinees, puis on relit le tout
+                const auto dir = workDir.getChildFile ("ralenti " + juce::String (a.layer));
+                const auto in = dir.getChildFile ("a"), made = dir.getChildFile ("b");
+                dir.deleteRecursively(); in.createDirectory();
+                s->folder = dir;
+                say (tr ("Ralenti fluide, plan ") + juce::String (a.layer / 2 + 1));
+                auto c = reader (false);
+                c.addArray ({ "-c:v", "png", "-compression_level", "1", in.getChildFile ("%08d.png").getFullPathName() });
+                Proc::runForText (c, false);
+                const int have = in.getNumberOfChildFiles (juce::File::findFiles, "*.png");
+                const float speed = clips[(size_t) (a.layer / 2)].speed;
+                const int want = juce::jmax (have, (int) std::lround ((float) have / juce::jmax (0.05f, speed)));
+                juce::String e;
+                if (have > 1 && smoothFrames (in, made, want, [this] { return ! threadShouldExit(); }, e))
+                {
+                    in.deleteRecursively();
+                    juce::StringArray z { ff.getFullPathName(), "-hide_banner", "-nostdin", "-loglevel", "error", "-framerate", juce::String (fps), "-start_number", "1", "-i", made.getChildFile ("%08d.png").getFullPathName() };
+                    z.addArray (raw);
+                    if (s->proc.start (z, Proc::read)) { s->given = want; s->source = have; return s.get(); }
+                }
+                dir.deleteRecursively();
+                s->folder = juce::File();                         // tant pis : ralenti ordinaire
+            }
+            auto c = reader (true);
+            c.addArray (raw);
+            if (! s->proc.start (c, Proc::read)) { s->dead = true; ++lost; }
+            else if (card.on (Card::tSeek))
+                s->retry = [raw, c = reader (false)] () mutable { c.addArray (raw); return c; };
             return s.get();
         };
         auto fetch = [&] (const Compositor::Ask& a) -> const Frame*
         {
             auto* s = open (a);
-            while (! s->dead && s->index < a.index)
+            // ralenti fluide : quelle image, parmi celles qui ont ete dessinees
+            const int wanted = s->given > 0 ? juce::jlimit (0, s->given - 1, (int) std::lround ((a.exact + .5) * s->given / juce::jmax (1, s->source) - .5)) : a.index;
+            while (! s->dead && s->index < wanted)
             {
-                if (! s->proc.readFully (s->frame.px.data(), s->frame.px.size())) { s->dead = true; if (s->index < 0) { s->frame.black(); ++lost; } break; }
+                if (! s->proc.readFully (s->frame.px.data(), s->frame.px.size()))
+                {
+                    if (s->index < 0 && s->retry) { const auto c = s->retry(); s->retry = nullptr; if (s->proc.start (c, Proc::read)) continue; }
+                    s->dead = true; if (s->index < 0) { s->frame.black(); ++lost; }
+                    break;
+                }
                 ++s->index;
             }
             return s->still ? s->still.get() : &s->frame;
@@ -152,7 +206,7 @@ bool RenderJob::work()
         {   // demarre a l'avance la lecture des plans suivants : les coupes rapides ne font plus attendre
             if (i < 0 || i >= (int) clips.size()) return;
             const auto& c = clips[(size_t) i];
-            if (const auto* s = bank.shot (c.shot)) open ({ i * 2, s->id, s->start + c.offset, Compositor::span (*s, c.offset, c.length(), c.speed), c.reverse, 0 });
+            if (const auto* s = bank.shot (c.shot)) open ({ i * 2, s->id, s->start + c.offset, Compositor::span (*s, c.offset, c.length(), c.speed), c.reverse, 0, 0, Compositor::wantsSmooth (project, c, *s) });
             if (Compositor::needsOverlay (c)) if (const auto* s = bank.shot (c.overlayShot)) open ({ i * 2 + 1, s->id, s->start + c.overlayOffset, Compositor::span (*s, c.overlayOffset, c.length(), 1.0f), false, 0 });
         };
         Compositor compositor;
@@ -173,7 +227,7 @@ bool RenderJob::work()
             }
             compositor.render (project, version, bank, f, W, H, fetch, image, options.text);
             if (f < parts[k].first) continue;
-            if (! encoder.writeFully (image.px.data(), image.px.size())) { say (tr ("L'écriture du clip s'est interrompue (disque plein ?)")); encoder.kill(); draft.deleteFile(); return false; }
+            if (! encoder.writeFully (image.px.data(), image.px.size())) return encoderFailed (tr ("L'écriture du clip s'est interrompue (disque plein ?)"));
             ++computed;
             if ((computed % 5) == 0)
             {
@@ -186,7 +240,7 @@ bool RenderJob::work()
             }
         }
         streams.clear();
-        if (encoder.wait() != 0 || ! draft.moveFileTo (file)) { say (tr ("L'encodeur a échoué")); return false; }
+        if (encoder.wait() != 0 || ! draft.moveFileTo (file)) return encoderFailed (tr ("L'encodeur a échoué"));
     }
 
     // Assemblage avec le morceau

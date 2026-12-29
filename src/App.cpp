@@ -50,13 +50,14 @@ void Player::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
 //==============================================================================
 App::App()
 {
+    Card::get().look();
     bank.load();
     reloadStyles();
     project.style = styles.front();
     helpers.emplace_back ([this, flag = alive]
     {
         prepareAi (ai);
-        juce::MessageManager::callAsync ([this, flag] { if (*flag) { aiChecked = true; if (! ai.ready()) say (tr ("IA absente : ") + ai.error() + tr (". Le rangement se fait par lumière et mouvement.")); bank.sendChangeMessage(); studyOldShots(); } });
+        juce::MessageManager::callAsync ([this, flag] { if (*flag) { aiChecked = true; if (! ai.ready()) say (tr ("IA absente : ") + ai.error() + tr (". Le rangement se fait par lumière et mouvement.")); bank.sendChangeMessage(); studyOldShots(); if (const int n = importer.resume(); n > 0) say (tr ("Je reprends l'import interrompu : ") + juce::String (n) + (n > 1 ? " fichiers" : " fichier")); } });
     });
     startTimer (1000);
 }
@@ -64,6 +65,7 @@ App::~App()
 {
     *alive = false;
     *closing = true;
+    cardStop = true;
     stopTimer();
     player.play (false);
     job.stop();
@@ -73,6 +75,41 @@ App::~App()
 void App::timerCallback()
 {
     if (dirty && ++sinceSafety >= 45 && project.duration > 0) { sinceSafety = 0; project.save (safetyFile()); }
+    if (carrying)
+    {
+        const auto s = traveller.state();
+        if (s.running) say (tr ("J'emporte le projet : ") + juce::String (s.done) + " sur " + juce::String (s.total));
+        else
+        {
+            carrying = false;
+            if (s.ok) { say (tr ("Projet prêt à emporter : ") + s.folder.getFileName() + (s.missing > 0 ? "  (" + juce::String (s.missing) + tr (" fichiers introuvables)") : juce::String())); s.folder.getChildFile ("projet.pforge").revealToUser(); }
+            else say (tr ("Le projet n'a pas pu être emporté : ") + s.error);
+        }
+    }
+}
+void App::carry (const juce::File& where)
+{
+    if (project.version() == nullptr) { say (tr ("Tire d'abord un montage : on emporte les scènes qu'il utilise")); return; }
+    if (traveller.state().running) return;
+    if (traveller.start (project, bank, where)) carrying = true;
+    else say (tr ("Le projet n'a pas pu être emporté : ") + traveller.state().error);
+}
+void App::testCard()
+{
+    { const juce::ScopedLock sl (cardLock); if (cardNow.running) return; cardNow = { true, tr ("Je commence"), 0 }; }
+    cardStop = false;
+    helpers.emplace_back ([this, flag = alive]
+    {
+        prepareAi (ai);
+        const bool done = Card::get().test (ai, [this] (const juce::String& m, float p)
+        {
+            const juce::ScopedLock sl (cardLock);
+            cardNow.message = m; cardNow.progress = p;
+            return ! cardStop;
+        });
+        { const juce::ScopedLock sl (cardLock); cardNow.running = false; cardNow.message = done ? Card::get().summary() : tr ("Test arrêté : rien n'a changé"); cardNow.progress = done ? 1.0f : 0.0f; }
+        juce::MessageManager::callAsync ([this, flag] { if (*flag) { bank.cutter = std::make_shared<Cutter> (bank); say (cardTest().message); sendChangeMessage(); } });
+    });
 }
 void App::say (const juce::String& m) { message = m; if (onMessage) onMessage(); }
 
@@ -91,12 +128,20 @@ void App::newProject()
 void App::openProject (const juce::File& f)
 {
     Project p;
-    if (! Project::load (f, p)) { say (tr ("Ce fichier n'est pas un projet Picture Forge")); return; }
+    const bool travelled = Traveller::isTravelling (f);
+    if (travelled)
+    {
+        juce::String e;
+        int lost = 0;
+        if (! Traveller::unpack (f, bank, p, e, lost)) { say (e); return; }
+        say (lost > 0 ? tr ("Projet arrivé, mais ") + juce::String (lost) + tr (" plans n'ont pas retrouvé leur scène") : tr ("Projet arrivé : ses scènes sont dans la banque. Enregistre-le ici."));
+    }
+    else if (! Project::load (f, p)) { say (tr ("Ce fichier n'est pas un projet Picture Forge")); return; }
     past.clear(); future.clear();
     project = std::move (p);
-    projectFile = f == safetyFile() ? juce::File() : f;
+    projectFile = f == safetyFile() || travelled ? juce::File() : f;        // le dossier emporte reste intact : on enregistre a cote
     selectedLine = selectedBlock = -1;
-    dirty = false;
+    dirty = travelled;
     held.clear();
     player.setAudio ({});
     const juce::File sound (project.audio);

@@ -199,70 +199,122 @@ Cutter::~Cutter()
     go.notify_all();
     if (worker.joinable()) worker.join();
 }
-std::shared_ptr<Frame> Cutter::get (const Shot& s, int key, bool whole)
+// Quel detourage pour ce plan : une personne se suit d'image en image, le reste passe par le detourage fin s'il est disponible
+Cutter::Kind Cutter::kindOf (const Shot& s) const
+{
+    if (! s.photo && s.faces && ! nobody.count (s.id) && bank.ai.has (Ai::nPeople)) return people;
+    if (bank.ai.has (Ai::nFine)) return fine;
+    if (s.faces && ! nobody.count (s.id) && bank.ai.has (Ai::nPeople)) return people;
+    return light;
+}
+std::shared_ptr<Frame> Cutter::work (Kind kind, int video, int shot, double index, const Frame& f, bool big)
+{
+    auto r = std::make_shared<Frame>();
+    std::vector<juce::uint8> v;
+    int w = Ai::maskW, h = Ai::maskH;
+    bool ok = false;
+    if (kind == people)
+    {
+        std::lock_guard<std::mutex> l (working);
+        Trail* t = nullptr;
+        for (auto& x : trails) if (x.video == video && std::abs (x.index - index) <= 6 && (t == nullptr || std::abs (x.index - index) < std::abs (t->index - index))) t = &x;
+        if (t == nullptr)
+        {
+            if (trails.size() >= 4) trails.erase (std::min_element (trails.begin(), trails.end(), [] (auto& a, auto& b) { return a.used < b.used; }));
+            trails.emplace_back();
+            t = &trails.back();
+            t->video = video;
+        }
+        t->index = index; t->used = ++turn;
+        ok = bank.ai.people (f.px.data(), f.w, f.h, f.w * 3, big, t->memory, v, w, h);
+        double part = 0;
+        for (size_t i = 0; i < v.size(); i += 7) part += v[i] > 127;
+        if (! ok || part * 7 < (double) v.size() * .008)
+        {   // un visage, mais pas de personne a detourer (affiche, dessin) : l'autre detourage prend le plan entier
+            { std::lock_guard<std::mutex> q (m); nobody.insert (shot); }
+            kind = bank.ai.has (Ai::nFine) ? fine : light;
+            ok = false;
+        }
+    }
+    if (! ok && kind == fine) ok = bank.ai.subject (f.px.data(), f.w, f.h, f.w * 3, big, v, w, h);
+    if (! ok) { w = Ai::maskW; h = Ai::maskH; ok = bank.ai.mask (f.px.data(), f.w, f.h, f.w * 3, v); }
+    if (! ok) return r;
+    r->size (w, h);
+    for (size_t i = 0; i < v.size(); ++i) r->px[i * 3] = r->px[i * 3 + 1] = r->px[i * 3 + 2] = v[i];
+    return r;
+}
+std::shared_ptr<Frame> Cutter::get (const Shot& s, int key, bool whole, const Frame* full)
 {
     const Key k { s.video, s.photo ? (whole ? 1 : 0) : key };
+    Kind kind;
     {
         std::lock_guard<std::mutex> l (m);
+        kind = kindOf (s);
         const auto f = ready.find (k);
         if (f != ready.end()) return f->second;
-        for (auto& q : queue) if (q.first == k) return nullptr;
+        for (auto& q : queue) if (q.key == k) return nullptr;
     }
-    auto source = std::make_shared<Frame>();
-    if (! bank.ai.cuts() || ! bank.frame (s.video, s.photo ? 0 : key, *source)) return nullptr;
-    if (s.photo) photoCanvas (*source, proxyW, proxyH, whole);
-    auto work = [this] (const Frame& f)
-    {
-        std::vector<juce::uint8> v;
-        auto r = std::make_shared<Frame>();
-        if (! bank.ai.mask (f.px.data(), f.w, f.h, f.w * 3, v)) return r;
-        r->size (Ai::maskW, Ai::maskH);
-        for (size_t i = 0; i < v.size(); ++i) r->px[i * 3] = r->px[i * 3 + 1] = r->px[i * 3 + 2] = v[i];
-        return r;
-    };
-    auto keep = [this] (const Key& q, std::shared_ptr<Frame> f)       // m deja pris
+    if (! bank.ai.cuts() && kind == light) return nullptr;
+    auto keep = [this] (const Key& q, std::shared_ptr<Frame> f, size_t most)       // m deja pris
     {
         ready[q] = std::move (f);
         order.push_back (q);
-        if (order.size() > 1500) { ready.erase (order.front()); order.erase (order.begin()); }
+        while (order.size() > most) { ready.erase (order.front()); order.erase (order.begin()); }
     };
+    if (full != nullptr)
+    {
+        auto r = work (kind, s.video, s.id, key / 64.0, *full, true);
+        std::lock_guard<std::mutex> l (m);
+        keep (k, r, 24);
+        return r;
+    }
+    auto source = std::make_shared<Frame>();
+    if (! bank.frame (s.video, s.photo ? 0 : key, *source)) return nullptr;
+    if (s.photo) photoCanvas (*source, proxyW, proxyH, whole);
     if (wait)
     {
-        auto r = work (*source);
+        auto r = work (kind, s.video, s.id, key, *source, false);
         std::lock_guard<std::mutex> l (m);
-        keep (k, r);
+        keep (k, r, 400);
         return r;
     }
     std::lock_guard<std::mutex> l (m);
-    queue.push_back ({ k, source });
+    queue.push_back ({ k, source, kind, s.id });
     if (queue.size() > 6) queue.erase (queue.begin());       // on ne court pas apres les images deja passees
     if (! worker.joinable())
-        worker = std::thread ([this, work, keep]
+        worker = std::thread ([this, keep]
         {
             for (;;)
             {
-                std::pair<Key, std::shared_ptr<Frame>> job;
+                Job job;
                 {
                     std::unique_lock<std::mutex> u (m);
                     go.wait (u, [this] { return stop || ! queue.empty(); });
                     if (stop) return;
                     job = queue.back();
                 }
-                auto r = work (*job.second);
+                auto r = work (job.kind, job.key.first, job.shot, job.key.second, *job.image, false);
                 std::lock_guard<std::mutex> u (m);
-                queue.erase (std::remove_if (queue.begin(), queue.end(), [&] (auto& q) { return q.first == job.first; }), queue.end());
-                keep (job.first, r);
+                queue.erase (std::remove_if (queue.begin(), queue.end(), [&] (auto& q) { return q.key == job.key; }), queue.end());
+                keep (job.key, r, 400);
                 ++arrivals;
             }
         });
     go.notify_one();
     return nullptr;
 }
-std::shared_ptr<const Frame> Cutter::mask (const Shot& s, int index, bool whole)
+std::shared_ptr<const Frame> Cutter::mask (const Shot& s, double index, bool whole, const Frame* full)
 {
     constexpr int step = 3;
     if (s.photo) { auto r = get (s, 0, whole); return r && r->w > 0 ? r : nullptr; }
-    const int last = s.start + s.length - 1, a = juce::jmin (last, s.start + (index - s.start) / step * step), b = juce::jmin (last, a + step);
+    Kind kind;
+    { std::lock_guard<std::mutex> l (m); kind = kindOf (s); }
+    if (full != nullptr && full->w > proxyW && kind != light)
+    {   // rendu : chaque image a son propre masque, pris sur l'image en pleine taille
+        auto r = get (s, (int) std::lround (index * 64), whole, full);
+        return r && r->w > 0 ? r : nullptr;
+    }
+    const int last = s.start + s.length - 1, a = juce::jmin (last, s.start + ((int) index - s.start) / step * step), b = juce::jmin (last, a + step);
     auto u = get (s, a, whole), v = get (s, b, whole);
     if (u == nullptr) u = v;
     if (u == nullptr)

@@ -194,6 +194,7 @@ struct Project
     // Outils automatiques
     float autoColour = 0;                // correction de lumiere et de couleur, 0 a 1
     bool aimSubject = true, bestMoment = true, steadyAll = false;
+    bool smoothSlow = false;             // ralentis fluides : la carte dessine les images qui manquent, au rendu
     float balance = 0.5f;                // 0 : un long film domine ; 1 : les videos courtes passent bien plus souvent
     juce::String modelPhoto;             // image dont le clip prend les couleurs
     float modelMean[3] {}, modelDev[3] {}, modelAmount = 0;

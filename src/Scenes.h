@@ -14,6 +14,7 @@ struct Trace
     static constexpr int gw = 12, gh = 7, cells = gw * gh * 3;
     float diff = 0, light = 0, sharp = 0, warm = 0;       // ecart avec l'image d'avant, puis mesures de l'image
     juce::uint8 sig[cells] {};                            // l'image en tout petit
+    float cut = -1;                                       // deuxieme avis : chance que la scene finisse sur cette image ; -1, pas demande
 };
 using Traces = std::vector<Trace>;
 
@@ -21,6 +22,24 @@ Trace traceOf (const Frame&, std::vector<float>& last);     // last : memoire de
 juce::File traceFile (const juce::File& bankFolder, int video);
 bool saveTraces (const juce::File&, const Traces&);
 Traces loadTraces (const juce::File&);
+
+// Deuxieme avis sur les coupes (TransNetV2) : on lui montre les images une par une
+class CutEye
+{
+public:
+    explicit CutEye (Ai& a) : ai (a), on (a.has (Ai::nCuts)) {}
+    bool active() const { return on; }
+    void push (const Frame&);
+    void finish (Traces&);                       // ecrit l'avis dans chaque mesure
+private:
+    struct Tiny { std::vector<float> rgb, colours; };
+    void add (std::shared_ptr<Tiny>);
+    Ai& ai;
+    bool on;
+    int seen = 0;
+    std::vector<std::shared_ptr<Tiny>> window;
+    std::vector<float> said;
+};
 
 struct Scene { int start = 0, length = 0; };
 // sense : 0 = peu de coupes, 0.5 = normal, 1 = beaucoup

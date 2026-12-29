@@ -21,7 +21,8 @@ class Compositor
 {
 public:
     // Donne l'image numero "index" de la portion demandee (0 = premiere image lue). layer distingue les images superposees.
-    struct Ask { int layer; int shot; int start; int span; bool reverse; int index; };
+    struct Ask { int layer; int shot; int start; int span; bool reverse; int index; double exact = 0; bool smooth = false; };      // exact : position entre deux images, pour les ralentis fluides
+    static bool wantsSmooth (const Project& p, const Clip& c, const Shot& s) { return p.smoothSlow && ! s.photo && ! c.freeze && c.speed < .93f; }
     using Fetch = std::function<const Frame* (const Ask&)>;
 
     void render (const Project&, const Version&, const Bank&, int frame, int w, int h, const Fetch&, Frame& out, bool withText);

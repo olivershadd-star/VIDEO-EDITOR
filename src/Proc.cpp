@@ -188,6 +188,8 @@ int Proc::wait()
     return (int) code;
 }
 
+bool Proc::finished (int ms) { return ! running || WaitForSingleObject (process, (DWORD) ms) == WAIT_OBJECT_0; }
+
 void Proc::kill()
 {
     if (running) TerminateProcess (process, 9);
@@ -257,6 +259,18 @@ int Proc::wait()
     waitpid (pid, &status, 0);
     running = false;
     return WIFEXITED (status) ? WEXITSTATUS (status) : -1;
+}
+
+bool Proc::finished (int ms)
+{
+    for (int t = 0; running; t += 10)
+    {
+        siginfo_t i {};
+        if (waitid (P_PID, (id_t) pid, &i, WEXITED | WNOHANG | WNOWAIT) == 0 && i.si_pid == pid) break;
+        if (t >= ms) return false;
+        juce::Thread::sleep (10);
+    }
+    return true;
 }
 
 void Proc::kill()

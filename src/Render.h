@@ -28,5 +28,6 @@ private:
     Options options;
     mutable juce::CriticalSection lock;
     State now;
+    bool again = false;
 };
 }

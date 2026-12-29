@@ -178,7 +178,9 @@ bool Compositor::layer (const Project& p, const Clip& c, int index, bool overlay
     const float speed = overlay ? 1.0f : c.speed;
     const int sp = span (*s, offset, c.length(), speed);
     const int i = c.freeze && ! overlay ? 0 : juce::jlimit (0, sp - 1, (int) (local * speed));
-    const auto* src = fetch ({ index * 2 + (overlay ? 1 : 0), s->id, s->start + offset, sp, c.reverse && ! overlay, i });
+    const bool smooth = ! overlay && wantsSmooth (p, c, *s);
+    const double exact = smooth ? juce::jlimit (0.0, sp - 1.0, (double) local * speed) : i;
+    const auto* src = fetch ({ index * 2 + (overlay ? 1 : 0), s->id, s->start + offset, sp, c.reverse && ! overlay, i, exact, smooth });
     if (src == nullptr || src->w <= 0) { out.black(); return false; }
 
     // Couleur commune : chaque plan est ramene vers la meme lumiere
@@ -256,10 +258,11 @@ bool Compositor::layer (const Project& p, const Clip& c, int index, bool overlay
     if (c.touch.blur > 0.01f) out = softened (out, 0.004f + 0.05f * c.touch.blur * c.touch.blur);
     if (c.touch.sharp > 0.01f) applyEffect (out, fxCrisp, c.touch.sharp * 0.7f, 0.85f, 0, {});
     if (c.touch.cutout != cuNone)
-        if (const auto m = bank.cutter->mask (*s, s->start + offset + (c.reverse ? sp - 1 - i : i), p.wholePhotos))
+        if (const auto m = bank.cutter->mask (*s, s->start + offset + (c.reverse ? sp - 1 - exact : exact), p.wholePhotos, bank.cutter->wait ? src : nullptr))
         {
             juce::uint8 hard[256];
-            for (int k = 0; k < 256; ++k) hard[k] = clipf (255 * smooth ((k / 255.0f - 0.28f) / 0.44f));
+            const bool crisp = m->w > Ai::maskW;           // les detourages fins ont deja leur contour : on y touche a peine
+            for (int k = 0; k < 256; ++k) hard[k] = clipf (255 * pf::smooth (crisp ? (k / 255.0f - 0.08f) / 0.84f : (k / 255.0f - 0.28f) / 0.44f));
             sampleInto (*m, g, w, h, hard, cut);
             const int kind = c.touch.cutout;
             Frame back;

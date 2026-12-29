@@ -64,7 +64,10 @@ public:
     juce::Image thumb (int shotId);                              // vignette gardee en memoire
     static juce::File pack (const juce::File& bank, int video) { return bank.getChildFile ("Images").getChildFile (juce::String (video) + ".pfi"); }
 
+    static void dropImages (const juce::File& bank, int video);      // images allegees et mesures d'une video
     int newVideoId() { return nextVideo++; }
+    struct Arrival { Video video; Shot shot; juce::String family; };        // une scene qui arrive avec un projet emporte
+    std::vector<int> adopt (const std::vector<Arrival>&, const juce::File& imagesFolder);       // rend le numero de chaque plan dans cette banque
     void add (ImportResult&&);
     void addMany (std::vector<ImportResult>&&);
     void removeVideo (int id);
@@ -118,6 +121,7 @@ public:
     explicit Importer (Bank&);
     ~Importer() override;
     void add (const juce::StringArray& files);
+    int resume();                                 // reprend un import interrompu ; rend le nombre de fichiers qui restaient
     void pause (bool);
     bool paused() const { return hold; }
     void cancel();
@@ -136,6 +140,12 @@ private:
     juce::CriticalSection lock;
     juce::StringArray queue;
     State now;
+    juce::StringArray unsent;                     // photos lues mais pas encore rangees dans la banque
+    juce::String doing;                           // le fichier en cours, son numero, et combien de fois on l'a deja commence
+    int doingId = 0;
+    std::map<juce::String, int> tries;
+    juce::File notebook() const { return bank.folder().getChildFile ("import en cours.json"); }
+    void note();                                  // lock deja pris
     std::atomic<bool> hold { false }, working { false }, abandon { false };
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
 };

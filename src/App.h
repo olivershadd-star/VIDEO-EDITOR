@@ -2,6 +2,8 @@
 #include "Engine.h"
 #include "Music.h"
 #include "Render.h"
+#include "Card.h"
+#include "Travel.h"
 #include <thread>
 
 namespace pf
@@ -51,6 +53,13 @@ public:
     Project project;
     Player player;
     RenderJob job;
+    Traveller traveller;
+    void carry (const juce::File& where);        // emporte le projet dans un dossier cree la
+    // Test de la carte, en arriere-plan
+    void testCard();
+    void stopCardTest() { cardStop = true; }
+    struct CardTest { bool running = false; juce::String message; float progress = 0; };
+    CardTest cardTest() const { const juce::ScopedLock sl (cardLock); return cardNow; }
     std::vector<Style> styles;
 
     // Projet
@@ -102,6 +111,10 @@ public:
     bool aiChecked = false;
 
 private:
+    mutable juce::CriticalSection cardLock;
+    CardTest cardNow;
+    std::atomic<bool> cardStop { false };
+    bool carrying = false;
     void timerCallback() override;
     std::vector<Project> past, future;
     Compositor compositor;

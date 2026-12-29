@@ -407,7 +407,7 @@ juce::var Project::toVar() const
     auto same = [] (auto x) { return juce::var (x); };
     juce::MemoryBlock w (wave.size());
     for (size_t i = 0; i < wave.size(); ++i) w[i] = (char) (juce::uint8) juce::jlimit (0, 255, (int) (wave[i] * 255.0f));
-    return obj ({ { "programme", "Picture Forge" }, { "format", 1 }, { "nom", name }, { "son", audio }, { "duree", duration }, { "tempo", bpm }, { "premierTemps", firstBeat }, { "mesure", barPhase },
+    auto out = obj ({ { "programme", "Picture Forge" }, { "format", 1 }, { "nom", name }, { "son", audio }, { "duree", duration }, { "tempo", bpm }, { "premierTemps", firstBeat }, { "mesure", barPhase },
                   { "kicks", list (kicks, same) }, { "onde", juce::Base64::toBase64 (w.getData(), w.getSize()) },
                   { "blocs", list (blocks, [] (const Block& b) { return obj ({ { "a", b.t0 }, { "b", b.t1 }, { "type", b.type }, { "intensite", b.intensity }, { "effetsPropres", b.ownFx }, { "effets", fxToVar (b.fx) } }); }) },
                   { "texte", list (lines, [] (const Line& l) { return obj ({ { "t", l.text }, { "a", l.t0 }, { "b", l.t1 }, { "plan", l.shot }, { "famille", l.family } }); }) },
@@ -415,6 +415,8 @@ juce::var Project::toVar() const
                   { "couleurAuto", autoColour }, { "viseSujet", aimSubject }, { "momentFort", bestMoment }, { "equilibre", balance }, { "stableTout", steadyAll }, { "modele", modelPhoto }, { "modeleForce", modelAmount },
                   { "modeleCouleurs", juce::Array<juce::var> { modelMean[0], modelMean[1], modelMean[2], modelDev[0], modelDev[1], modelDev[2] } }, { "jetes", list (thrown, same) },
                   { "versions", list (versions, [] (const Version& x) { return obj ({ { "nom", x.name }, { "tirage", x.seed }, { "caractere", x.flavour }, { "gardee", x.kept }, { "plans", list (x.clips, clipToVar) } }); }) } });
+    if (smoothSlow) out.getDynamicObject()->setProperty ("ralentisFluides", true);
+    return out;
 }
 
 Project Project::fromVar (const juce::var& v)
@@ -434,6 +436,7 @@ Project Project::fromVar (const juce::var& v)
     p.balance = juce::jlimit (0.0f, 1.0f, num (v, "equilibre", 0.5));
     p.bestMoment = v.hasProperty ("momentFort") ? (bool) v["momentFort"] : true;
     p.steadyAll = (bool) v["stableTout"];
+    p.smoothSlow = (bool) v["ralentisFluides"];
     p.modelPhoto = v["modele"].toString(); p.modelAmount = juce::jlimit (0.0f, 1.0f, num (v, "modeleForce", 0));
     if (auto* m = v["modeleCouleurs"].getArray(); m && m->size() == 6) for (int i = 0; i < 3; ++i) { p.modelMean[i] = (float) (double) (*m)[i]; p.modelDev[i] = (float) (double) (*m)[i + 3]; }
     p.current = whole (v, "actuelle", 0);

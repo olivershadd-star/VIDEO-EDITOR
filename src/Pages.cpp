@@ -1228,11 +1228,17 @@ public:
             t->setTooltip (tr ("Tire une autre version à la place"));
             t->onClick = [this, i] { if (i < (int) app.project.versions.size()) { app.project.current = i; app.redrawAll(); } };
         }
-        for (auto* c : std::initializer_list<juce::Component*> { &again, &size, &text, &draft, &start, &stop, &open }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &again, &size, &text, &slow, &draft, &start, &stop, &open }) addAndMakeVisible (c);
         again.onClick = [this] { app.drawVersions(); };
-        size.addItem ("1920 x 1080 (publier)", 1); size.addItem ("1280 x 720 (plus rapide)", 2); size.setSelectedId (1, juce::dontSendNotification);
+        size.addItem ("1920 x 1080 (publier)", 1); size.addItem ("1280 x 720 (plus rapide)", 2); size.addItem ("3840 x 2160 (4K, bien plus long)", 3); size.setSelectedId (1, juce::dontSendNotification);
         text.setClickingTogglesState (true);
         text.onClick = [this] { app.project.showText = text.getToggleState(); app.changed(); };
+        slow.onClick = [this]
+        {
+            if (! canSmooth()) { app.say (tr ("Les ralentis fluides ont besoin du dossier « Outils/rife », absent ici")); return; }
+            if (Card::get().where (Card::tSlow) == Card::off && ! app.project.smoothSlow) { app.say (tr ("Les ralentis fluides sont éteints dans l'écran Carte")); return; }
+            app.remember(); app.project.smoothSlow = ! app.project.smoothSlow; app.changed();
+        };
         start.amber = true;
         start.onClick = [this] { launch (false); };
         draft.onClick = [this] { launch (true); };
@@ -1250,6 +1256,7 @@ public:
         {
             RenderJob::Options o;
             if (size.getSelectedId() == 2) { o.w = 1280; o.h = 720; }
+            if (size.getSelectedId() == 3) { o.w = 3840; o.h = 2160; }
             o.text = app.project.showText;
             o.out = f.withFileExtension ("mp4");
             if (excerpt) { const int a = juce::jlimit (0, juce::jmax (0, app.project.totalFrames() - 20 * fps), toFrame (app.player.position())); o.f0 = a; o.f1 = juce::jmin (app.project.totalFrames(), a + 20 * fps); }
@@ -1275,6 +1282,7 @@ public:
         good.clear(); watch.clear(); summary.clear();
         if (const auto* v = app.project.version()) summary = Engine::check (app.bank, app.project, *v, good, watch);
         text.setToggleState (app.project.showText, juce::dontSendNotification);
+        slow.setToggleState (app.project.smoothSlow, juce::dontSendNotification);
         again.setEnabled (app.canDraw());
         screen.show (app.player.position(), true);
         repaint();
@@ -1318,7 +1326,7 @@ public:
         a4 = r;
         auto f = a3.reduced (12).withTrimmedTop (titleH - 8);
         auto line = [&] { auto x = f.removeFromTop (28); f.removeFromTop (8); return x.withTrimmedLeft (90); };
-        size.setBounds (line()); text.setBounds (line().removeFromLeft (150));
+        size.setBounds (line()); { auto l = line(); const int w = (l.getWidth() - 6) / 2; text.setBounds (l.removeFromLeft (w)); l.removeFromLeft (6); slow.setBounds (l); }
         fileInfo = f;
         auto z = a4.reduced (12).withTrimmedTop (titleH - 8);
         auto b = z.removeFromTop (30);
@@ -1356,7 +1364,7 @@ public:
         g.setFont (Pal::sans (13)); g.setColour (Pal::dim);
         g.drawText ("Taille", a3.getX() + 12, size.getY(), 80, 28, juce::Justification::centredLeft);
         g.drawText ("Texte", a3.getX() + 12, text.getY(), 80, 28, juce::Justification::centredLeft);
-        g.drawFittedText (tr ("Fichier MP4, 25 images par seconde, son en haute qualité (320 kb/s) pris dans ton fichier d'origine."), fileInfo, juce::Justification::topLeft, 3, .9f);
+        g.drawFittedText (tr ("Fichier MP4, 25 images par seconde, son en haute qualité (320 kb/s) pris dans ton fichier d'origine. ") + (app.project.smoothSlow ? tr ("Ralentis fluides : les images qui manquent sont dessinées pendant le rendu, l'aperçu ne les montre pas.") : Card::get().summary()), fileInfo, juce::Justification::topLeft, 5, .9f);
         drawPanel (g, a4, "LANCER", "version " + juce::String (app.project.current + 1));
         const auto s = app.job.state();
         auto j = jobArea;
@@ -1373,7 +1381,7 @@ private:
     Screen screen;
     juce::OwnedArray<Ribbon> ribbons;
     juce::OwnedArray<Btn> listen, keep, toss;
-    Btn again { "3 nouvelles versions", tr ("Les versions gardées et les plans verrouillés ne bougent pas") }, text { tr ("Phrases affichées") }, start { "RENDU FINAL" }, draft { "Essai de 20 s" }, stop { tr ("Arrêter") }, open { "Montrer le fichier" };
+    Btn again { "3 nouvelles versions", tr ("Les versions gardées et les plans verrouillés ne bougent pas") }, text { tr ("Phrases affichées") }, slow { "Ralentis fluides", tr ("Dessine des images entre les images des plans ralentis. Éteint, rien n'est inventé.") }, start { "RENDU FINAL" }, draft { "Essai de 20 s" }, stop { tr ("Arrêter") }, open { "Montrer le fichier" };
     juce::ComboBox size;
     juce::Rectangle<int> a1, a2, a3, a4, cards[3], titles[3], jobArea, fileInfo;
     juce::StringArray good, watch;
@@ -1389,7 +1397,7 @@ std::unique_ptr<Page> makeRenderPage (App& a) { return std::make_unique<RenderPa
 //============================================================================== cadre general
 MainView::MainView (App& a) : app (a)
 {
-    pages.push_back (makeBankPage (a)); pages.push_back (makeSongPage (a)); pages.push_back (makeMontagePage (a)); pages.push_back (makeStylePage (a)); pages.push_back (makeRenderPage (a));
+    pages.push_back (makeBankPage (a)); pages.push_back (makeSongPage (a)); pages.push_back (makeMontagePage (a)); pages.push_back (makeStylePage (a)); pages.push_back (makeRenderPage (a)); pages.push_back (makeCardPage (a));
     static const char* names[] { "1  BANQUE", "2  MORCEAU", "3  MONTAGE", "4  STYLE", "5  RENDU" };
     for (int i = 0; i < 5; ++i)
     {
@@ -1399,6 +1407,9 @@ MainView::MainView (App& a) : app (a)
         addAndMakeVisible (t);
         t->onClick = [this, i] { showPage (i); };
     }
+    addChildComponent (*pages[5]);
+    addAndMakeVisible (cardButton);
+    cardButton.onClick = [this] { showPage (current == 5 ? back : 5); };
     addAndMakeVisible (projectButton); addAndMakeVisible (undoButton); addAndMakeVisible (redoButton);
     projectButton.onClick = [this] { openMenu(); };
     undoButton.onClick = [this] { app.undo(); };
@@ -1413,8 +1424,11 @@ MainView::~MainView() { app.onMessage = nullptr; app.removeChangeListener (this)
 void MainView::timerCallback() { stopTimer(); app.message.clear(); repaint(); }
 void MainView::showPage (int i)
 {
+    if (i != 5) back = i;
     current = i;
-    for (int k = 0; k < 5; ++k) { pages[(size_t) k]->setVisible (k == i); tabs[k]->setToggleState (k == i, juce::dontSendNotification); }
+    for (int k = 0; k < 6; ++k) pages[(size_t) k]->setVisible (k == i);
+    for (int k = 0; k < 5; ++k) tabs[k]->setToggleState (k == i, juce::dontSendNotification);
+    cardButton.setToggleState (i == 5, juce::dontSendNotification);
     pages[(size_t) i]->refresh();
     if (isShowing()) grabKeyboardFocus();
 }
@@ -1428,10 +1442,10 @@ void MainView::paint (juce::Graphics& g)
     g.setColour (Pal::text); g.setFont (Pal::sans (19, true)); g.drawText ("PICTURE FORGE", 66, 7, 160, 22, juce::Justification::centredLeft);
     g.setColour (Pal::dim); g.setFont (Pal::sans (10)); g.drawText ("ANKS LABS  /  v" PF_VERSION, 67, 28, 160, 14, juce::Justification::centredLeft);
     g.setFont (Pal::sans (13)); g.setColour (Pal::dim);
-    const int r = projectButton.getX() - 10, l = tabs.getLast()->getRight() + 12;
+    const int r = cardButton.getX() - 10, l = tabs.getLast()->getRight() + 12;
     g.drawFittedText (app.project.name + (app.dirty ? " *" : ""), l, 12, juce::jmax (10, r - l), 26, juce::Justification::centredRight, 1, .7f);
     g.setFont (Pal::sans (12.5f)); g.setColour (app.message.isNotEmpty() ? Pal::amberLight : Pal::dim);
-    static const char* hints[] { "Dépose tes vidéos et tes photos n'importe où dans la fenêtre. Clic droit sur une famille ou une vignette : plus d'options.", "Glisse le bord d'un bloc pour le recaler. Molette : zoom. Double-clic : tout revoir.", "Espace : lecture. Tu gardes, tu jettes, tu relances.", "Clic droit sur un de tes styles pour l'effacer.", "Les vidéos d'origine sont relues en pleine qualité : le clip final est plus net que l'aperçu." };
+    static const char* hints[] { "Dépose tes vidéos et tes photos n'importe où dans la fenêtre. Clic droit sur une famille ou une vignette : plus d'options.", "Glisse le bord d'un bloc pour le recaler. Molette : zoom. Double-clic : tout revoir.", "Espace : lecture. Tu gardes, tu jettes, tu relances.", "Clic droit sur un de tes styles pour l'effacer.", "Les vidéos d'origine sont relues en pleine qualité : le clip final est plus net que l'aperçu.", "Une ligne par travail. Le menu de droite force un choix ; le test remet le meilleur partout." };
     g.drawFittedText (app.message.isNotEmpty() ? app.message : tr (hints[current]), 14, getHeight() - 24, getWidth() - 28, 20, juce::Justification::centredLeft, 1, .8f);
 }
 void MainView::resized()
@@ -1443,7 +1457,8 @@ void MainView::resized()
     h.removeFromRight (12);
     redoButton.setBounds (h.removeFromRight (74)); h.removeFromRight (6);
     undoButton.setBounds (h.removeFromRight (74)); h.removeFromRight (6);
-    projectButton.setBounds (h.removeFromRight (78));
+    projectButton.setBounds (h.removeFromRight (78)); h.removeFromRight (6);
+    cardButton.setBounds (h.removeFromRight (68));
     r.removeFromBottom (24);
     r.reduce (8, 8);
     r.setBottom (juce::jmax (r.getY() + 100, getHeight() - 28));
@@ -1457,6 +1472,8 @@ void MainView::openMenu()
     m.addItem (3, "Enregistrer        Ctrl + S");
     m.addItem (4, tr ("Enregistrer sous…"));
     m.addSeparator();
+    m.addItem (7, tr ("Emporter le projet…"), app.project.version() != nullptr && ! app.traveller.state().running);
+    m.addSeparator();
     m.addItem (5, tr ("Reprendre le travail non enregistré"), app.safetyFile().existsAsFile());
     m.addItem (6, tr ("Ouvrir le dossier de Picture Forge"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (projectButton), [this] (int r)
@@ -1469,10 +1486,16 @@ void MainView::openMenu()
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) app.openProject (c.getResult()); });
         }
         if (r == 3) save (false);
+        if (r == 7) carry();
         if (r == 4) save (true);
         if (r == 5) app.openProject (app.safetyFile());
         if (r == 6) { userFolder().createDirectory(); userFolder().revealToUser(); }
     });
+}
+void MainView::carry()
+{
+    chooser = std::make_unique<juce::FileChooser> (tr ("Où créer le dossier à emporter ? (clé USB, dossier synchronisé…)"), juce::File::getSpecialLocation (juce::File::userDesktopDirectory));
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c) { if (c.getResult().isDirectory()) app.carry (c.getResult()); });
 }
 void MainView::save (bool as)
 {

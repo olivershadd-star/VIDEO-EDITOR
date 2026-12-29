@@ -339,7 +339,7 @@ static void snapshots (App& app, const juce::File& out)
     app.player.setPosition (18.3);
     app.project.versions[0].clips[4].locked = true;
     for (auto size : { juce::Point<int> (1360, 800), juce::Point<int> (1700, 800), juce::Point<int> (1360, 1000) })
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 6; ++i)
         {
             v.setSize (size.x, size.y);
             v.showPage (i);
@@ -551,6 +551,44 @@ static double apart (const Frame& a, const Frame& b)
     double d = 0;
     for (size_t i = 0; i < a.px.size(); ++i) d += std::abs ((int) a.px[i] - (int) b.px[i]);
     return d / (double) juce::jmax ((size_t) 1, a.px.size());
+}
+
+// Avec le deuxieme avis : les memes videos doivent donner les memes scenes, et les coupes discretes en plus
+static void testSecond (Ai& ai, const juce::File& out)
+{
+    if (! ai.folderHas (Ai::nCuts)) { log ("  (deuxieme avis absent ici)"); return; }
+    log ("- deuxieme avis sur les coupes");
+    auto& card = Card::get();
+    const int was = card.where (Card::tCuts);
+    card.choose (Card::tCuts, Card::cpu);
+    const auto dir = out.getChildFile ("scenes");
+    const auto bank = dir.getChildFile ("banque avis");
+    // deux moities du meme mur : memes couleurs, meme lumiere
+    Frame w; w.size (2000, 540); Dice d (77);
+    for (int y = 0; y < 540; ++y) for (int x = 0; x < 2000; ++x) { auto* p = w.row (y) + x * 3; const int v = ((x / 40 + y / 40) % 2) * 26 + d.i (14); p[0] = (juce::uint8) (70 + v); p[1] = (juce::uint8) (80 + v); p[2] = (juce::uint8) (96 + v); }
+    for (int q = 0; q < 46; ++q) { const int x0 = d.i (1960), y0 = d.i (500), r = 14 + d.i (34), c = 60 + d.i (70); for (int y = juce::jmax (0, y0 - r); y < juce::jmin (540, y0 + r); ++y) for (int x = juce::jmax (0, x0 - r); x < juce::jmin (2000, x0 + r); ++x) if ((x - x0) * (x - x0) + (y - y0) * (y - y0) < r * r) for (int k = 0; k < 3; ++k) w.row (y)[x * 3 + k] = (juce::uint8) (c + k * 8); }
+    const auto png = dir.getChildFile ("mur.png"), wall2 = dir.getChildFile ("mur.mp4");
+    png.deleteFile(); { juce::FileOutputStream z (png); juce::PNGImageFormat().writeImageToStream (w.toImage(), z); }
+    CHECK (shell ({ "-loop", "1", "-i", png.getFullPathName(), "-t", "5", "-r", "25", "-vf", "crop=960:540:if(lt(n\\,60)\\,n\\,1000+(n-60)):0,setsar=1", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", wall2.getFullPathName() }), "");
+    int id = 1;
+    auto cuts = [&] (const juce::String& name, float sense = .5f)
+    {
+        const auto r = Importer::read (dir.getChildFile (name), id, bank, ai, {}, sense);
+        CHECK (r.error.isEmpty(), r.error);
+        const auto t = loadTraces (traceFile (bank, id++));
+        CHECK (! t.empty() && t[0].cut >= 0, name << " : le deuxieme avis doit etre enregistre");
+        juce::String l = "  " + name.paddedRight (' ', 17);
+        for (auto& s : r.shots) l << s.start << "-" << s.start + s.length << "  ";
+        std::vector<Trace> bare (t);
+        for (auto& x : bare) x.cut = -1;
+        l << "   avant/apres : " << (r.shots.size() > 1 ? juce::String (r.shots[1].start) : juce::String ("-")) << "   seul : " << (int) findScenes (bare, sense).size() << " scene(s)";
+        log (l);
+        return r.shots;
+    };
+    for (auto& [name, n] : { std::pair<const char*, int> { "fondu.mp4", 2 }, { "fondu court.mp4", 2 }, { "noir.mp4", 2 }, { "blanc.mp4", 2 }, { "flash.mp4", 1 }, { "stroboscope.mp4", 1 }, { "quatre.mp4", 4 } }) CHECK ((int) cuts (name).size() == n, name);
+    const auto v = cuts ("mur.mp4");
+    CHECK (v.size() == 2 && std::abs (v[1].start - 60) <= 2, "deux moities du meme mur");
+    card.choose (Card::tCuts, was);
 }
 
 static void testTools (App& app, const juce::File& out)
@@ -783,6 +821,317 @@ static void testEyes (Ai& ai, const juce::File& picture, bool person)
     if (person && ! faces.empty()) { CHECK (faces[0].x > .33f && faces[0].x < .55f && faces[0].y > .1f && faces[0].y < .4f, faces[0].x << " " << faces[0].y); CHECK (m[(size_t) ((int) (faces[0].y * Ai::maskH) * Ai::maskW + (int) (faces[0].x * Ai::maskW))] > 128, "le visage doit faire partie du sujet"); }
 }
 
+//------------------------------------------------------------------------------ 0.3 : la carte, les detourages fins, les ralentis, le voyage
+static double gapOf2 (const Frame& a, const Frame& b)
+{
+    if (a.px.empty() || a.px.size() != b.px.size()) return 255;
+    double d = 0;
+    for (size_t i = 0; i < a.px.size(); ++i) d += std::abs ((int) a.px[i] - (int) b.px[i]);
+    return d / (double) a.px.size();
+}
+static double wall() { return juce::Time::getMillisecondCounterHiRes(); }
+static bool grab (const juce::File& film, double at, Frame& f)
+{
+    f.size (proxyW, proxyH);
+    Proc r;
+    return r.start ({ ff(), "-nostdin", "-loglevel", "error", "-ss", juce::String (at, 3), "-i", film.getFullPathName(), "-frames:v", "1", "-vf", "scale=480:270:in_color_matrix=bt709", "-f", "rawvideo", "-pix_fmt", "bgr24", "-" }, Proc::read) && r.readFully (f.px.data(), f.px.size());
+}
+static void saveMask (const std::vector<juce::uint8>& m, int w, int h, const juce::File& to)
+{
+    Frame f; f.size (w, h);
+    for (size_t i = 0; i < m.size(); ++i) f.px[i * 3] = f.px[i * 3 + 1] = f.px[i * 3 + 2] = m[i];
+    to.deleteFile(); juce::FileOutputStream z (to); juce::PNGImageFormat().writeImageToStream (f.toImage(), z);
+}
+// Les nouveaux detourages : la personne, puis le chat en gros plan que l'ancien detourage ratait
+static void testFine (Ai& ai, const juce::File& person, const juce::File& cat, const juce::File& out)
+{
+    log ("- detourages fins");
+    auto& card = Card::get();
+    const int was = card.where (Card::tFine);
+    if (was == Card::off) card.choose (Card::tFine, Card::cpu);
+    CHECK (ai.has (Ai::nPeople) && ai.has (Ai::nFine), "modeles de detourage absents");
+    auto part = [] (const std::vector<juce::uint8>& m) { double n = 0; for (auto v : m) n += v > 128; return m.empty() ? 0.0 : n / (double) m.size(); };
+    for (auto& [file, human] : { std::pair<juce::File, bool> { person, true }, { cat, false } })
+    {
+        Frame f; juce::String e;
+        CHECK (readPhoto (file, proxyW, proxyH, f, e), e);
+        std::vector<juce::uint8> m, q, old;
+        int w = 0, h = 0;
+        Ai::Memory mem;
+        auto t = wall();
+        const bool a = ai.people (f.px.data(), f.w, f.h, f.w * 3, false, mem, m, w, h);
+        const double tp = wall() - t;
+        saveMask (m, w, h, out.getChildFile (file.getFileNameWithoutExtension() + "-personne.png"));
+        t = wall();
+        const bool b = ai.subject (f.px.data(), f.w, f.h, f.w * 3, true, q, w, h);
+        const double ts = wall() - t;
+        saveMask (q, w, h, out.getChildFile (file.getFileNameWithoutExtension() + "-fin.png"));
+        ai.mask (f.px.data(), f.w, f.h, f.w * 3, old);
+        log ("  " + file.getFileName() + " : personne " + juce::String (part (m) * 100, 1) + " % (" + juce::String (tp, 0) + " ms pour 3 passages), fin " + juce::String (part (q) * 100, 1) + " % (" + juce::String (ts, 0) + " ms), ancien " + juce::String (part (old) * 100, 1) + " %");
+        CHECK (a && b, "detourage impossible");
+        if (human) { CHECK (part (m) > .12 && part (m) < .7, part (m)); CHECK (part (q) > .15 && part (q) < .8, part (q)); }
+        else { CHECK (part (m) < .02, part (m)); CHECK (part (q) > .5, part (q)); }
+        CHECK (q[(size_t) (w * (h / 2) + w / 2)] > 128, "le centre est le sujet");
+    }
+    card.choose (Card::tFine, was);
+}
+
+// Les memes detourages dans un vrai rendu : le sujet reste, le decor devient noir
+static void testCutRender (App& app, const juce::File& person, const juce::File& cat, const juce::File& out)
+{
+    auto& card = Card::get();
+    const int was = card.where (Card::tFine);
+    const auto keep = app.project;
+    auto& p = app.project;
+    p.style.fx.clear(); p.showText = false; p.autoColour = 0; for (auto& z : p.blocks) z.ownFx = false;
+    for (auto& [picture, human] : { std::pair<juce::File, bool> { person, true }, { cat, false } })
+    {
+        const auto film = out.getChildFile (picture.getFileNameWithoutExtension() + "-bouge.mp4");
+        CHECK (shell ({ "-loop", "1", "-i", picture.getFullPathName(), "-t", "2", "-r", "25", "-vf", human ? "crop=iw*0.94:iw*0.94*9/16:n*0.4:n*0.3,scale=1280:720,setsar=1" : "scale=1280:-2,crop=1280:720,setsar=1", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", film.getFullPathName() }), "");
+        const int id = app.bank.newVideoId();
+        app.bank.add (Importer::read (film, id, app.bank.folder(), app.ai, {}));
+        auto* s = app.bank.shot (app.bank.scenes (id)[0]);
+        if (app.ai.seesFaces()) log ("  visage vu a l'import : " + juce::String (s->faces ? "oui" : "non"));
+        s->faces = human; s->studied = true;
+        card.choose (Card::tFine, human ? Card::off : Card::cpu);
+        auto v = p.versions[0];
+        Clip c;
+        c.f0 = 0; c.f1 = p.totalFrames(); c.shot = s->id; c.touch.cutout = cuBlack;
+        v.clips = { c };
+        RenderJob job;
+        RenderJob::Options o;
+        o.w = 1280; o.h = 720; o.f0 = 8; o.f1 = human ? 33 : 11; o.out = out.getChildFile (film.getFileNameWithoutExtension() + "-detoure.mp4");
+        const auto t = wall();
+        CHECK (job.runNow (p, v, app.bank, o), job.state().message);
+        Frame f;
+        CHECK (grab (o.out, human ? .6 : .04, f), "");
+        auto light = [&] (float x, float y) { int n = 0; for (int j = -6; j <= 6; ++j) for (int i = -6; i <= 6; ++i) { const auto* q = f.row ((int) (y * 269) + j) + ((int) (x * 479) + i) * 3; n += q[0] + q[1] + q[2]; } return n / (169 * 3); };
+        log ("  " + film.getFileName() + " : " + juce::String (o.f1 - o.f0) + " images en " + juce::String ((wall() - t) / 1000, 1) + " s ; sujet " + juce::String (light (.3f, .85f)) + ", coin " + juce::String (light (.97f, .06f)));
+        CHECK (light (.3f, .85f) > 40 && light (.97f, .06f) < 12, "");
+        app.bank.removeVideo (id);
+    }
+    card.choose (Card::tFine, was);
+    p = keep;
+}
+
+static void testCard (App& app, const juce::File& out, bool real)
+{
+    auto& card = Card::get();
+    auto& p = app.project;
+    if (real)
+    {   // sur la vraie carte, ou celle que Windows simule
+        log ("- la carte, pour de vrai : " + (card.present() ? card.name() : juce::String ("aucune")));
+        const auto t = wall();
+        CHECK (card.test (app.ai, [] (const juce::String&, float) { return true; }), "");
+        log ("  test complet en " + juce::String ((wall() - t) / 1000, 0) + " s. " + card.summary());
+        for (int i = 0; i < Card::numTasks; ++i) { const auto r = card.row (i); log ("  " + Card::taskName (i).paddedRight (' ', 30) + juce::String (r.cpuMs, 1).paddedLeft (' ', 9) + juce::String (r.cardMs, 1).paddedLeft (' ', 9) + "  " + (r.where == Card::card ? "carte " : (r.where == Card::cpu ? "proc. " : "eteint")) + "  " + r.method + " " + r.note); }
+        for (int i : { (int) Card::tFaces, (int) Card::tPeople, (int) Card::tFine, (int) Card::tCuts }) CHECK (card.row (i).cardMs > 0 && ! card.row (i).note.contains ("pas le"), Card::taskName (i) << " : " << card.row (i).note);
+        return;
+    }
+    log ("- la carte (repetition : le processeur joue son role)");
+    RenderJob::Options o;
+    o.w = 1280; o.h = 720; o.f0 = toFrame (14); o.f1 = toFrame (20);
+    auto render = [&] (const juce::String& name, const Version& v) { RenderJob job; o.out = out.getChildFile (name); o.out.deleteFile(); const bool ok = job.runNow (p, v, app.bank, o); CHECK (ok, name << " : " << job.state().message); return o.out; };
+    const auto plain = render ("carte-sans.mp4", p.versions[0]);
+    CHECK (! card.on (Card::tWrite), "sans test, rien ne passe par la carte");
+    card.rehearse (true);
+    CHECK (card.present() && ! card.tested(), "");
+    CHECK (! card.test (app.ai, [n = 0] (const juce::String&, float) mutable { return ++n < 3; }) && ! card.tested(), "un test arrete ne change rien");
+    CHECK (card.test (app.ai, [] (const juce::String&, float) { return true; }), "");
+    CHECK (card.tested(), "");
+    for (int i = 0; i < Card::numTasks; ++i) { const auto r = card.row (i); log ("  " + Card::taskName (i).paddedRight (' ', 30) + juce::String (r.cpuMs, 1).paddedLeft (' ', 9) + juce::String (r.cardMs, 1).paddedLeft (' ', 9) + "  " + (r.where == Card::card ? "carte " : (r.where == Card::cpu ? "proc. " : "eteint")) + "  " + r.method + " " + r.note); }
+    CHECK (userFolder().getChildFile ("Test de la carte").exists() == false, "le test range derriere lui");
+    for (int i : { (int) Card::tRead, (int) Card::tSeek, (int) Card::tWrite }) { CHECK (card.row (i).cardMs > 0, Card::taskName (i)); card.choose (i, Card::card); }
+    if (app.ai.has (Ai::nPeople)) card.choose (Card::tPeople, Card::card);
+    app.ai.arrange();
+    card.look();
+    CHECK (card.tested() && card.on (Card::tWrite) && card.writer() == "essai", "les choix doivent rester apres un redemarrage");
+    const auto by = render ("carte-avec.mp4", p.versions[0]);
+    Frame a, b;
+    for (double at : { .5, 2.2, 4.9 }) { CHECK (grab (plain, at, a) && grab (by, at, b), ""); CHECK (gapOf2 (a, b) < 4, at << " : " << gapOf2 (a, b)); }
+    // la carte lache : le rendu va quand meme au bout
+    {
+        const auto f = userFolder().getChildFile ("carte.json");
+        f.replaceWithText (f.loadFileAsString().replace ("\"essai\"", "\"h264_inexistant\"").replace ("\"none\"", "\"carte_inexistante\""));
+        card.look();
+        CHECK (card.writer() == "h264_inexistant" && card.reading (Card::tSeek)[1] == "carte_inexistante", card.writer());
+        const auto broken = render ("carte-panne.mp4", p.versions[0]);
+        CHECK (! card.on (Card::tWrite), "l'encodeur en panne doit etre mis de cote");
+        for (double at : { .5, 2.2, 4.9 }) { CHECK (grab (broken, at, b) && grab (plain, at, a), ""); CHECK (gapOf2 (a, b) < 4, "panne " << at << " : " << gapOf2 (a, b)); }
+        auto r = Importer::read (juce::File (app.bank.videos[0].path), 9001, app.bank.folder(), app.ai, {});
+        CHECK (r.error.isEmpty() && r.video.frames == app.bank.videos[0].frames, r.error << " " << r.video.frames);
+        Bank::dropImages (app.bank.folder(), 9001);
+    }
+    userFolder().getChildFile ("carte.json").deleteFile();
+    card.rehearse (false);
+    app.ai.arrange();
+
+    // une camera qui glisse regulierement sur un decor : on sait exactement ou doit etre chaque image
+    {
+        Frame w; w.size (2560, 700); Dice d (29);
+        for (size_t i = 0; i < w.px.size(); ++i) w.px[i] = (juce::uint8) (i % 3 == 0 ? 90 : 60);
+        for (int q = 0; q < 150; ++q) { const int x0 = d.i (2500), y0 = d.i (660), ww = 20 + d.i (200), hh = 20 + d.i (160), c[3] { 20 + d.i (220), 20 + d.i (220), 20 + d.i (220) }; for (int y = y0; y < juce::jmin (700, y0 + hh); ++y) for (int x = x0; x < juce::jmin (2560, x0 + ww); ++x) for (int k = 0; k < 3; ++k) w.row (y)[x * 3 + k] = (juce::uint8) c[k]; }
+        const auto png = out.getChildFile ("glisse.png"), film = out.getChildFile ("glisse.mp4");
+        png.deleteFile(); { juce::FileOutputStream z (png); juce::PNGImageFormat().writeImageToStream (w.toImage(), z); }
+        CHECK (shell ({ "-loop", "1", "-i", png.getFullPathName(), "-t", "4", "-r", "25", "-vf", "crop=1280:700:n*12:0,scale=1280:720,setsar=1", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", film.getFullPathName() }), "");
+        const int id = app.bank.newVideoId();
+        app.bank.add (Importer::read (film, id, app.bank.folder(), app.ai, {}));
+        const auto scenes = app.bank.scenes (id);
+        CHECK (scenes.size() == 1, (int) scenes.size());
+        auto v = p.versions[0];
+        Clip c;
+        c.f0 = 0; c.f1 = p.totalFrames(); c.shot = scenes[0];
+        v.clips = { c };
+        const auto keep = p;
+        p.style.fx.clear(); p.showText = false; p.autoColour = 0; for (auto& z : p.blocks) z.ownFx = false;
+        p.versions[0] = v; p.current = 0;
+
+        o.w = 3840; o.h = 2160; o.f0 = 30; o.f1 = 40;
+        auto t = wall();
+        const auto big = render ("4k.mp4", v);
+        log ("- 4K : 10 images en " + juce::String ((wall() - t) / 1000, 1) + " s");
+        CHECK (Proc::runForText ({ ff(), "-hide_banner", "-i", big.getFullPathName() }, true).contains ("3840x2160"), "");
+        app.preview (toSeconds (34) + .001, a);
+        CHECK (grab (big, .15, b) && gapOf2 (a, b) < 6, "4K et apercu : " << gapOf2 (a, b));
+
+        if (! canSmooth()) log ("  (outil des ralentis absent ici)");
+        else
+        {
+            log ("- ralentis fluides");
+            v.clips[0].speed = .4f;
+            o.w = 640; o.h = 360; o.f0 = 30; o.f1 = 60;
+            // de combien la camera avance d'une image a l'autre : le but est toujours pareil, soit 0,4 fois 4,5 points
+            auto steps = [&] (const juce::File& f, float& mean, float& worst)
+            {
+                Proc r; Frame x, y; x.size (proxyW, proxyH); y.size (proxyW, proxyH); std::vector<float> m;
+                CHECK (r.start ({ ff(), "-nostdin", "-loglevel", "error", "-i", f.getFullPathName(), "-vf", "scale=480:270", "-f", "rawvideo", "-pix_fmt", "bgr24", "-" }, Proc::read), "");
+                for (int n = 0; r.readFully (x.px.data(), x.px.size()); ++n) { if (n > 0) m.push_back (std::abs (globalMove (y, x).x) * proxyW); std::swap (x, y); }
+                mean = worst = 0;
+                for (float q : m) mean += q / (float) m.size();
+                for (float q : m) worst = juce::jmax (worst, std::abs (q - mean));
+                log ("  " + f.getFileName() + " : avance de " + juce::String (mean, 2) + " points par image, a " + juce::String (worst, 2) + " pres");
+                CHECK (m.size() == 29, (int) m.size());
+            };
+            float m0, w0, m1, w1;
+            steps (render ("ralenti-ordinaire.mp4", v), m0, w0);
+            p.smoothSlow = true;
+            CHECK ((bool) Project::fromVar (p.toVar()).smoothSlow && ! Project::fromVar (keep.toVar()).smoothSlow, "le choix s'enregistre");
+            t = wall();
+            steps (render ("ralenti-fluide.mp4", v), m1, w1);
+            log ("  calcule en " + juce::String ((wall() - t) / 1000, 1) + " s");
+            CHECK (std::abs (m0 - m1) < .35f && w1 < w0 * .3f, m0 << " " << w0 << " / " << m1 << " " << w1);
+        }
+        p = keep;
+        app.bank.removeVideo (id);
+    }
+}
+
+// Emporter un projet, l'ouvrir dans une banque vide sans les videos d'origine, et retrouver les memes images
+static void testTravel (App& app, const juce::File& out)
+{
+    log ("- emporter le projet");
+    const auto here = userFolder();
+    const auto bag = out.getChildFile ("valise");
+    bag.deleteRecursively(); bag.createDirectory();
+    // une version de plus, sur un decor ou chaque image est reconnaissable : decalee, acceleree, a l'envers
+    const auto keep = app.project;
+    const int film = app.bank.newVideoId();
+    app.bank.add (Importer::read (out.getChildFile ("glisse.mp4"), film, app.bank.folder(), app.ai, {}));
+    const auto cut = app.bank.cutScene (app.bank.scenes (film)[0], 41);
+    CHECK (cut.size() == 2, (int) cut.size());
+    app.project.versions.push_back (app.project.versions[0]);
+    {
+        auto& v = app.project.versions.back();
+        v.clips.clear();
+        for (int f = 0, i = 0; f < app.project.totalFrames(); f += 25, ++i)
+        {
+            Clip c;
+            c.f0 = f; c.f1 = juce::jmin (app.project.totalFrames(), f + 25); c.shot = cut[(size_t) (i % 2)]; c.offset = i * 3 % 9; c.speed = i % 3 == 1 ? 1.3f : 1.0f; c.reverse = i % 4 == 2;
+            v.clips.push_back (c);
+        }
+    }
+    const size_t which = app.project.versions.size() - 1;
+    Traveller t;
+    app.project.name = tr ("Été / nuit");
+    CHECK (t.start (app.project, app.bank, bag), t.state().error);
+    while (t.state().running) juce::Thread::sleep (50);
+    const auto s = t.state();
+    CHECK (s.ok && s.missing == 0, s.error << " " << s.missing);
+    double weight = 0;
+    for (auto& f : s.folder.findChildFiles (juce::File::findFiles, true)) weight += (double) f.getSize();
+    log ("  " + s.folder.getFileName() + " : " + juce::String (s.total) + " elements, " + juce::String (weight / 1e6, 1) + " Mo");
+    RenderJob::Options o;
+    o.w = 1280; o.h = 720; o.f0 = toFrame (24); o.f1 = toFrame (34);
+    { RenderJob j; o.out = out.getChildFile ("voyage-avant.mp4"); CHECK (j.runNow (app.project, app.project.versions[which], app.bank, o), j.state().message); }
+    const auto there = out.getChildFile ("Documents ailleurs");
+    there.deleteRecursively();
+    const auto moved = there.getChildFile ("cle usb");
+    there.createDirectory();
+    CHECK (s.folder.moveFileTo (moved), "");
+    setUserFolderForTests (there.getChildFile ("Documents"));
+    {
+        App far;
+        far.openProject (moved.getChildFile ("projet.pforge"));
+        CHECK (far.project.versions.size() == app.project.versions.size() && far.project.versions[0].clips.size() == app.project.versions[0].clips.size(), "");
+        int lost = 0;
+        for (auto& v : far.project.versions) for (size_t i = 0; i < v.clips.size(); ++i) { const auto& c = v.clips[i]; lost += c.shot < 0; if (const auto* q = far.bank.shot (c.shot)) CHECK (juce::File (far.bank.video (q->video)->path).isAChildOf (moved), ""); else ++lost; }
+        for (auto& v : app.project.versions) for (auto& c : v.clips) lost -= (c.shot < 0) * 2;
+        CHECK (lost == 0, lost);
+        CHECK (juce::File (far.project.audio).existsAsFile() && far.projectFile == juce::File(), far.project.audio);
+        const auto n = far.bank.shots.size();
+        { RenderJob j; o.out = out.getChildFile ("voyage-apres.mp4"); CHECK (j.runNow (far.project, far.project.versions[which], far.bank, o), j.state().message); }
+        double worst = 0;
+        for (double at = .3; at < 9.8; at += .7) { Frame a, b; CHECK (grab (out.getChildFile ("voyage-avant.mp4"), at, a) && grab (out.getChildFile ("voyage-apres.mp4"), at, b), ""); worst = juce::jmax (worst, gapOf2 (a, b)); }
+        log ("  apres le voyage : ecart le plus fort " + juce::String (worst, 2) + " sur 255");
+        CHECK (worst < 5, worst);
+        far.openProject (moved.getChildFile ("projet.pforge"));
+        CHECK (far.bank.shots.size() == n, "rouvrir ne double pas les scenes");
+        far.dirty = false;
+    }
+    setUserFolderForTests (here);
+    app.bank.removeVideo (film);
+    app.project = keep;
+}
+
+// Le programme s'arrete en plein import : au demarrage suivant, il reprend
+static void testResume (const Kit& k, const juce::File& home)
+{
+    log ("- import interrompu");
+    const auto here = userFolder();
+    setUserFolderForTests (home.getSiblingFile ("Documents reprise"));
+    userFolder().deleteRecursively();
+    auto pump = [] (std::function<bool()> done, int seconds) { const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) seconds * 1000; while (! done() && juce::Time::getMillisecondCounter() < end) juce::MessageManager::getInstance()->runDispatchLoopUntil (20); return done(); };
+    juce::StringArray files;
+    for (int i = 0; i < 3; ++i) files.add (k.videos[(size_t) i].getFullPathName());
+    for (auto& f : k.photos) files.add (f.getFullPathName());
+    const auto book = userFolder().getChildFile ("Banque").getChildFile ("import en cours.json");
+    size_t had = 0;
+    {
+        App app;
+        pump ([&] { return app.aiChecked; }, 60);
+        app.importer.add (files);
+        CHECK (pump ([&] { return app.bank.videos.size() >= 1 && app.importer.state().progress > .02f; }, 120), "");
+        had = app.bank.videos.size();
+    }
+    CHECK (book.existsAsFile(), "le carnet doit rester");
+    CHECK (had < (size_t) files.size(), (int) had);
+    {
+        App app;
+        CHECK (pump ([&] { return app.bank.videos.size() == (size_t) files.size() && ! app.importer.busy(); }, 240), (int) app.bank.videos.size() << " sur " << files.size());
+        pump ([] { return false; }, 1);
+        CHECK (! book.existsAsFile(), "import fini : plus de carnet");
+        std::set<juce::String> packs;
+        for (auto& f : app.bank.folder().getChildFile ("Images").findChildFiles (juce::File::findFiles, false, "*.pfi")) packs.insert (f.getFileNameWithoutExtension());
+        for (auto& v : app.bank.videos) CHECK (packs.erase (juce::String (v.id)) == 1, v.name);
+        CHECK (packs.empty(), "images orphelines : " << (int) packs.size());
+        log ("  " + juce::String ((int) had) + " fichiers avant l'arret, " + juce::String ((int) app.bank.videos.size()) + " a la fin");
+    }
+    // un fichier qui fait tomber le programme trois fois est laisse de cote
+    book.replaceWithText ("{ \"reste\": [], \"encours\": " + juce::JSON::toString (files[0]) + ", \"numero\": 0, \"essais\": 3 }");
+    { App app; pump ([&] { return app.aiChecked; }, 60); pump ([] { return false; }, 1); CHECK (! app.importer.busy() && app.importer.state().failed == 1 && ! book.existsAsFile(), app.importer.state().failed); }
+    setUserFolderForTests (here);
+}
+
 static void testAi (Ai& ai, const juce::File& folder)
 {
     log ("- IA");
@@ -831,6 +1180,7 @@ static void testAi (Ai& ai, const juce::File& folder)
     CHECK (ai.seesFaces() && ai.cuts(), "visages et detourage doivent etre livres");
     testEyes (ai, folder.getChildFile ("astronaute.png"), true);
     testEyes (ai, folder.getChildFile ("chat.png"), false);
+    testFine (ai, folder.getChildFile ("astronaute.png"), folder.getChildFile ("chat.png"), folder.getSiblingFile ("essais"));
 }
 
 static void testPhotos (const Kit& k, const juce::File& home)
@@ -1114,6 +1464,28 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     juce::ArgumentList args (argc, argv);
+    if (args.containsOption ("--avis"))
+    {   // le deuxieme avis sur une video, image par image, pour le comparer a l'original
+        Ai ai; ai.loadEyes (modelFolder());
+        Card::get().choose (Card::tCuts, Card::cpu);
+        CutEye eye (ai);
+        Proc r; Frame f; f.size (proxyW, proxyH); Traces t;
+        r.start ({ ff(), "-nostdin", "-loglevel", "error", "-i", args.getValueForOption ("--avis"), "-vf", "scale=480:270", "-f", "rawvideo", "-pix_fmt", "bgr24", "-" }, Proc::read);
+        std::vector<float> last;
+        while (r.readFully (f.px.data(), f.px.size())) { eye.push (f); t.push_back (traceOf (f, last)); }
+        eye.finish (t);
+        for (auto& x : t) std::cout << x.cut << "\n";
+        auto bare = t;
+        for (auto& x : bare) x.cut = -1;
+        auto say = [&] (const char* n, const Traces& q)
+        {
+            std::cerr << n;
+            for (auto& z : findScenes (q)) std::cerr << " " << z.start;
+            std::cerr << std::endl;
+        };
+        say ("seul", bare); say ("avec", t);
+        return 0;
+    }
     const auto out = juce::File::getCurrentWorkingDirectory().getChildFile (args.size() > 0 ? args[0].text : juce::String ("essais"));
     out.createDirectory();
     const auto home = out.getChildFile ("Documents d'essai");
@@ -1165,14 +1537,23 @@ int main (int argc, char** argv)
         testMusic (kit);
         testBank (kit, app.bank);
         testEngine (kit, app.bank, app.project);
+        if (args.containsOption ("--avis2")) { testScenes (app.ai, out); testSecond (app.ai, out); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
+        if (args.containsOption ("--detoure")) { const juce::File d (args.getValueForOption ("--photos")); testCutRender (app, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
+        if (args.containsOption ("--trois")) { testCard (app, out, false); testTravel (app, out); testResume (kit, home); app.dirty = false; juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
         app.player.setAudio ([&] { juce::AudioBuffer<float> b; juce::String e; readAudio (kit.music, b, e); return b; }());
         testRender (app, out);
+        if (args.containsOption ("--photos")) { const juce::File d (args.getValueForOption ("--photos")); testFine (app.ai, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); testCutRender (app, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); }
+        else if (args.containsOption ("--ia")) { const auto d = modelFolder().getSiblingFile ("verification"); testCutRender (app, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); }
+        testCard (app, out, false);
+        if (args.containsOption ("--carte")) testCard (app, out, true);
+        testTravel (app, out);
         snapshots (app, out);
         testTools (app, out);
         app.dirty = false;
         testPhotos (kit, home);
         testLikeUser (kit, home);
-        { Ai eye; prepareAi (eye); testScenes (eye, out); }
+        testResume (kit, home);
+        { Ai eye; prepareAi (eye); testScenes (eye, out); testSecond (eye, out); }
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     log (failures == 0 ? juce::String ("TOUT EST BON") : juce::String (failures) + " ECHEC(S)");

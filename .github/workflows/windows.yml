@@ -11,6 +11,7 @@ permissions:
 env:
   JUCE_COMMIT: 51a8a6d7aeae7326956d747737ccf1575e61e209 # JUCE 8.0.6
   ORT_VERSION: 1.20.1
+  DML_VERSION: 1.15.4
 
 jobs:
   ia:
@@ -42,6 +43,25 @@ jobs:
           sha256sum modele/IA/visages.onnx modele/IA/detourage.onnx
           echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  modele/IA/visages.onnx" | sha256sum -c
           echo "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8  modele/IA/detourage.onnx" | sha256sum -c
+      - id: fin
+        uses: actions/cache@v4
+        with:
+          path: fin
+          key: fin-${{ hashFiles('tools/alleger_detourage.py') }}
+      - name: Ajouter les detourages fins et le deuxieme avis
+        run: |
+          curl -fsSL --retry 3 -o modele/IA/personnes.onnx https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx
+          echo "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828  modele/IA/personnes.onnx" | sha256sum -c
+          cp modeles/coupes.onnx modele/IA/coupes.onnx
+          if [ ! -f fin/detourage_fin.onnx ]; then
+            mkdir -p fin
+            curl -fsSL --retry 3 -o original.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx
+            echo "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333  original.onnx" | sha256sum -c
+            python3 -m venv outils && outils/bin/pip install -q numpy onnx==1.17.0 onnxruntime==1.20.1 pillow
+            outils/bin/python tools/alleger_detourage.py original.onnx fin/detourage_fin.onnx modele/verification/astronaute.png modele/verification/chat.png
+          fi
+          cp fin/detourage_fin.onnx modele/IA/
+          ls -la modele/IA
       - uses: actions/upload-artifact@v4
         with:
           name: modele
@@ -72,6 +92,11 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           Write-Host "Version $v, publication : $publish"
+      - id: rife
+        uses: actions/cache@v4
+        with:
+          path: rife
+          key: rife-20221029
       - name: Recuperer JUCE, ONNX Runtime et FFmpeg
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,8 +105,25 @@ jobs:
           New-Item -ItemType Directory -Force .deps | Out-Null
           Invoke-WebRequest "https://github.com/juce-framework/JUCE/archive/$env:JUCE_COMMIT.zip" -OutFile .deps/juce.zip
           Expand-Archive .deps/juce.zip .deps -Force
-          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/onnxruntime-win-x64-$env:ORT_VERSION.zip" -OutFile .deps/ort.zip
-          Expand-Archive .deps/ort.zip .deps -Force
+          # ONNX Runtime version DirectML : la meme chose, plus la carte graphique de toutes les marques
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/$env:ORT_VERSION" -OutFile .deps/ort.zip
+          Expand-Archive .deps/ort.zip .deps/ortpaquet -Force
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/$env:DML_VERSION" -OutFile .deps/dml.zip
+          Expand-Archive .deps/dml.zip .deps/dmlpaquet -Force
+          New-Item -ItemType Directory -Force .deps/ort/include, .deps/ort/lib | Out-Null
+          Copy-Item .deps/ortpaquet/build/native/include/* .deps/ort/include -Recurse
+          Copy-Item .deps/dmlpaquet/include/* .deps/ort/include -Recurse
+          Copy-Item .deps/ortpaquet/runtimes/win-x64/native/onnxruntime.* .deps/ort/lib
+          Copy-Item .deps/dmlpaquet/bin/x64-win/DirectML.dll .deps/ort/lib
+          if (-not (Test-Path rife/rife-ncnn-vulkan.exe)) {
+            Invoke-WebRequest "https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip" -OutFile .deps/rife.zip
+            if ((Get-FileHash .deps/rife.zip -Algorithm SHA256).Hash -ne 'D8E4D772D26CD8006EF0AD0BC82EB191B53C68677D1AE2F42506D74CBBBEA606') { throw 'RIFE : fichier inattendu' }
+            Expand-Archive .deps/rife.zip .deps/rife -Force
+            $r = '.deps/rife/rife-ncnn-vulkan-20221029-windows'
+            New-Item -ItemType Directory -Force rife | Out-Null
+            Copy-Item "$r/rife-ncnn-vulkan.exe", "$r/vcomp140.dll", "$r/LICENSE" rife
+            Copy-Item "$r/rife-v4.6" rife -Recurse
+          }
           gh release download -R GyanD/codexffmpeg --pattern '*essentials_build.zip' --dir .deps
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg introuvable' }
           $z = Get-ChildItem .deps -Filter 'ffmpeg-*essentials_build.zip' | Select-Object -First 1
@@ -89,7 +131,7 @@ jobs:
           Write-Host $z.Name
       - name: Compiler
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DPF_JUCE_PATH=$pwd/.deps/JUCE-$env:JUCE_COMMIT" "-DPF_ORT_PATH=$pwd/.deps/onnxruntime-win-x64-$env:ORT_VERSION"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DPF_JUCE_PATH=$pwd/.deps/JUCE-$env:JUCE_COMMIT" "-DPF_ORT_PATH=$pwd/.deps/ort" -DPF_CARD=ON
           if ($LASTEXITCODE -ne 0) { throw 'Configuration en echec' }
           cmake --build build --config Release --parallel 4 --target pf_tests PictureForge
           if ($LASTEXITCODE -ne 0) { throw 'Compilation en echec' }
@@ -99,17 +141,21 @@ jobs:
           $d = "Livraison/Picture Forge ${{ steps.v.outputs.version }}"
           New-Item -ItemType Directory -Force $d, "$d/Outils", "$d/IA", "$d/Licences" | Out-Null
           Copy-Item "build/PictureForge_artefacts/Release/Picture Forge.exe" $d
-          Copy-Item ".deps/onnxruntime-win-x64-$env:ORT_VERSION/lib/onnxruntime.dll" $d
+          Copy-Item .deps/ort/lib/onnxruntime.dll, .deps/ort/lib/DirectML.dll $d
           # composants Visual C++ demandes par ONNX Runtime : fournis a cote, rien a installer
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           foreach ($n in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll') { Copy-Item (Join-Path $crt.FullName $n) $d }
           Copy-Item (Get-ChildItem .deps/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName "$d/Outils"
+          Copy-Item rife "$d/Outils" -Recurse
           Copy-Item modele/IA/* "$d/IA"
           Copy-Item INSTALLATION.txt, docs/MODE_EMPLOI.txt $d
           Copy-Item LICENSE "$d/Licences/Picture Forge - AGPL-3.0.txt"
           Copy-Item LICENCES_TIERS.md "$d/Licences"
           Get-ChildItem .deps/ffmpeg -Recurse -Filter LICENSE* | Select-Object -First 1 | Copy-Item -Destination "$d/Licences/FFmpeg - GPL-3.0.txt"
-          Copy-Item ".deps/onnxruntime-win-x64-$env:ORT_VERSION/LICENSE" "$d/Licences/ONNX Runtime - MIT.txt"
+          Copy-Item .deps/ortpaquet/LICENSE "$d/Licences/ONNX Runtime - MIT.txt"
+          Copy-Item (Get-ChildItem .deps/dmlpaquet -Filter 'LICENSE*' | Select-Object -First 1).FullName "$d/Licences/DirectML - Microsoft.txt"
+          Copy-Item rife/LICENSE "$d/Licences/RIFE ncnn Vulkan - MIT.txt"
+          Copy-Item modeles/*.txt "$d/Licences"
           Get-ChildItem $d -Recurse -File | ForEach-Object { '{0,8:N1} Mo  {1}' -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path $d).Path.Length + 1) }
       - name: Essais automatiques, dans le dossier livre
         run: |
@@ -121,6 +167,14 @@ jobs:
           Set-Location $t
           & ./pf_tests.exe essais --ia
           if ($LASTEXITCODE -ne 0) { throw "Essais en echec ($LASTEXITCODE)" }
+      - name: Les IA sur une carte simulee par Windows
+        # Pas de carte graphique ici : DirectX 12 en simule une. C'est lent, mais le chemin et les resultats sont ceux d'une vraie carte.
+        env:
+          PICTUREFORGE_CARTE: logicielle
+        run: |
+          Set-Location "$env:RUNNER_TEMP/essai"
+          & ./pf_tests.exe essais-carte --carte
+          if ($LASTEXITCODE -ne 0) { throw "La carte simulee ne donne pas le bon resultat ($LASTEXITCODE)" }
       - name: Le programme s'ouvre-t-il ?
         run: |
           $d = Resolve-Path "Livraison/Picture Forge ${{ steps.v.outputs.version }}"

@@ -1,4 +1,5 @@
 #include "Bank.h"
+#include "Card.h"
 
 namespace pf
 {
@@ -293,11 +294,44 @@ void Bank::addMany (std::vector<ImportResult>&& all)
     sortIntoFamilies (false);
     changed();
 }
+void Bank::dropImages (const juce::File& bank, int video)
+{
+    pack (bank, video).deleteFile();
+    traceFile (bank, video).deleteFile();
+    traceFile (bank, video).withFileExtension ("pfc").deleteFile();
+}
+std::vector<int> Bank::adopt (const std::vector<Arrival>& all, const juce::File& images)
+{
+    std::vector<int> ids;
+    for (auto& a : all)
+    {
+        int here = -1;
+        for (auto& v : videos) if (juce::File (v.path) == juce::File (a.video.path)) here = v.id;      // deja ouvert ici
+        if (here >= 0) { int id = -1; for (auto& s : shots) if (s.video == here && s.status != Status::retired) { id = s.id; break; } ids.push_back (id); continue; }
+        auto v = a.video;
+        auto s = a.shot;
+        v.id = nextVideo++;
+        const auto file = pack (folder(), v.id);
+        file.getParentDirectory().createDirectory();
+        if (! pack (images.getParentDirectory(), a.video.id).copyFileTo (file)) { ids.push_back (-1); continue; }
+        s.id = nextShot++; s.video = v.id; s.family = -1;
+        if (a.family.isNotEmpty())
+        {
+            for (auto& f : families) if (f.name == a.family) s.family = f.id;
+            if (s.family < 0) { Family f; f.id = s.family = nextFamily++; f.name = a.family; families.push_back (f); }
+        }
+        videos.push_back (v); shots.push_back (s);
+        ids.push_back (s.id);
+    }
+    rebuildIndex();
+    changed();
+    return ids;
+}
+
 void Bank::removeVideo (int id)
 {
     readers.erase (id);
-    pack (folder(), id).deleteFile();
-    traceFile (folder(), id).deleteFile();
+    dropImages (folder(), id);
     edits.clear();
     shots.erase (std::remove_if (shots.begin(), shots.end(), [id] (auto& s) { return s.video == id; }), shots.end());
     videos.erase (std::remove_if (videos.begin(), videos.end(), [id] (auto& v) { return v.id == id; }), videos.end());
@@ -689,38 +723,51 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
     }
 
     // 3. Lecture complete en image allegee : mesures + fichier d'images
-    auto b = base();
-    b.addArray ({ "-loglevel", "error", "-i", v.path, "-an", "-sn", "-vf", frameFilter (v, proxyW, proxyH), "-f", "rawvideo", "-pix_fmt", "bgr24", "-" });
-    Proc p;
-    if (! p.start (b, Proc::read)) { r.error = tr ("lecture impossible"); return r; }
     const auto packFile = Bank::pack (bankFolder, id);
     packFile.getParentDirectory().createDirectory();
-    packFile.deleteFile();
-    std::vector<juce::int64> at { 0 };
     Traces ms;
-    Frame f;
-    f.size (proxyW, proxyH);
-    std::vector<float> last;
-    juce::Image image;
-    juce::JPEGImageFormat jpeg;
-    jpeg.setQuality (0.62f);
     bool stopped = false;
+    const auto byCard = Card::get().reading (Card::tRead);
+    for (const auto& extra : byCard.isEmpty() ? std::vector<juce::StringArray> { {} } : std::vector<juce::StringArray> { byCard, {} })
     {
-        juce::FileOutputStream out (packFile, 1 << 20);
-        if (! out.openedOk()) { r.error = tr ("écriture impossible dans la banque"); return r; }
-        while (p.readFully (f.px.data(), f.px.size()))
+        auto b = base();
+        b.addArray ({ "-loglevel", "error" });
+        b.addArray (extra);
+        b.addArray ({ "-i", v.path, "-an", "-sn", "-vf", frameFilter (v, proxyW, proxyH), "-f", "rawvideo", "-pix_fmt", "bgr24", "-" });
+        Proc p;
+        if (! p.start (b, Proc::read)) { r.error = tr ("lecture impossible"); return r; }
+        packFile.deleteFile();
+        std::vector<juce::int64> at { 0 };
+        ms.clear();
+        CutEye eye (ai);
+        Frame f;
+        f.size (proxyW, proxyH);
+        std::vector<float> last;
+        juce::Image image;
+        juce::JPEGImageFormat jpeg;
+        jpeg.setQuality (0.62f);
         {
-            f.toImage (image);
-            jpeg.writeImageToStream (image, out);
-            at.push_back (out.getPosition());
-            ms.push_back (traceOf (f, last));
-            if (progress && (ms.size() % 25) == 0 && ! progress ((float) juce::jmin (0.9, ms.size() / (v.duration * fps) * 0.9))) { stopped = true; break; }
+            juce::FileOutputStream out (packFile, 1 << 20);
+            if (! out.openedOk()) { r.error = tr ("écriture impossible dans la banque"); return r; }
+            while (p.readFully (f.px.data(), f.px.size()))
+            {
+                f.toImage (image);
+                jpeg.writeImageToStream (image, out);
+                at.push_back (out.getPosition());
+                ms.push_back (traceOf (f, last));
+                if (eye.active()) eye.push (f);
+                if (progress && (ms.size() % 25) == 0 && ! progress ((float) juce::jmin (0.9, ms.size() / (v.duration * fps) * 0.9))) { stopped = true; break; }
+            }
+            for (auto x : at) out.writeInt64 (x);
+            out.writeInt64 ((juce::int64) ms.size());
+            out.writeInt64 (packMagic);
         }
-        for (auto x : at) out.writeInt64 (x);
-        out.writeInt64 ((juce::int64) ms.size());
-        out.writeInt64 (packMagic);
+        if (stopped) p.kill(); else p.wait();
+        if (stopped) break;
+        eye.finish (ms);
+        // la carte a pu s'arreter en route sur un format qu'elle ne connait pas : le processeur relit tout
+        if (extra.isEmpty() || (double) ms.size() > v.duration * fps * 0.9) break;
     }
-    if (stopped) p.kill(); else p.wait();
     v.frames = (int) ms.size();
     if (stopped || v.frames < 6)
     {
@@ -743,9 +790,9 @@ ImportResult Importer::read (const juce::File& file, int id, const juce::File& b
     for (size_t i = 0; i < r.shots.size(); ++i)
     {
         if (r.shots[i].status != Status::rejected) lookAt (pack, ai, r.shots[i]);
-        if (progress && ! progress (0.9f + 0.1f * (float) (i + 1) / (float) r.shots.size())) { traceFile (bankFolder, id).deleteFile(); packFile.deleteFile(); r.error = tr ("arrêté"); return r; }
+        if (progress && ! progress (0.9f + 0.1f * (float) (i + 1) / (float) r.shots.size())) { Bank::dropImages (bankFolder, id); r.error = tr ("arrêté"); return r; }
     }
-    if (r.shots.empty()) { traceFile (bankFolder, id).deleteFile(); packFile.deleteFile(); r.error = "aucun plan utilisable"; }
+    if (r.shots.empty()) { Bank::dropImages (bankFolder, id); r.error = "aucun plan utilisable"; }
     return r;
 }
 
@@ -967,11 +1014,46 @@ void Importer::add (const juce::StringArray& files)
                 if (accepts (x) && ! known.count (x.getFullPathName()) && ! queue.contains (x.getFullPathName())) { queue.add (x.getFullPathName()); ++now.total; }
         }
         if (queue.isEmpty()) return;
+        note();
     }
     abandon = false;
     if (! working) waitForThreadToExit (5000);
     working = true;
     startThread (juce::Thread::Priority::low);
+}
+// Le carnet : ce qui reste a importer. S'il est encore la au demarrage, c'est que le programme ou la machine s'est arrete en route.
+void Importer::note()
+{
+    if (queue.isEmpty() && doing.isEmpty() && unsent.isEmpty()) { notebook().deleteFile(); return; }
+    auto* o = new juce::DynamicObject();
+    juce::var keep (o);
+    juce::Array<juce::var> q;
+    for (auto& f : unsent) q.add (f);
+    for (auto& f : queue) q.add (f);
+    o->setProperty ("reste", q); o->setProperty ("encours", doing); o->setProperty ("numero", doingId); o->setProperty ("essais", doing.isEmpty() ? 0 : tries[doing]);
+    bank.folder().createDirectory();
+    juce::TemporaryFile t (notebook());
+    if (t.getFile().replaceWithText (juce::JSON::toString (keep))) t.overwriteTargetFileWithTemporary();
+}
+int Importer::resume()
+{
+    juce::var v;
+    if (working || ! notebook().existsAsFile() || juce::JSON::parse (notebook().loadFileAsString(), v).failed()) return 0;
+    juce::StringArray files;
+    const auto last = v["encours"].toString();
+    if (last.isNotEmpty())
+    {
+        if (const int id = (int) v["numero"]; id > 0 && bank.video (id) == nullptr) Bank::dropImages (bank.folder(), id);       // images a moitie faites
+        tries[last] = (int) v["essais"];
+        if (tries[last] < 3) files.add (last);              // trois arrets sur le meme fichier : on le laisse de cote
+    }
+    if (auto* q = v["reste"].getArray()) for (auto& f : *q) files.add (f.toString());
+    notebook().deleteFile();
+    for (int i = files.size(); --i >= 0;) if (! juce::File (files[i]).existsAsFile()) files.remove (i);
+    add (files);
+    const juce::ScopedLock sl (lock);
+    if (last.isNotEmpty() && tries[last] >= 3) { ++now.failed; now.lastError = juce::File (last).getFileName() + tr (" : l'import s'est arrêté trois fois dessus, je le laisse de côté"); }
+    return queue.size() + (doing.isNotEmpty() ? 1 : 0);
 }
 void Importer::pause (bool p) { hold = p; }
 void Importer::cancel()
@@ -979,6 +1061,8 @@ void Importer::cancel()
     const juce::ScopedLock sl (lock);
     now.total -= queue.size();
     queue.clear();
+    doing.clear();
+    note();
     hold = false;
     abandon = true;
 }
@@ -992,6 +1076,7 @@ void Importer::run()
     auto send = [&]
     {
         sent = juce::Time::getMillisecondCounter();
+        { const juce::ScopedLock sl (lock); unsent.clear(); }
         juce::MessageManager::callAsync ([this, flag = alive, waiting]
         {
             if (! *flag) return;
@@ -1005,9 +1090,11 @@ void Importer::run()
         juce::String path;
         {
             const juce::ScopedLock sl (lock);
-            if (queue.isEmpty() || threadShouldExit()) { working = false; break; }
+            if (queue.isEmpty() || threadShouldExit()) { if (! threadShouldExit() && *alive) note(); working = false; break; }
             path = queue[0];
             queue.remove (0);
+            doing = path; doingId = 0; ++tries[path];
+            note();
             now.name = juce::File (path).getFileName();
             now.progress = 0;
             abandon = false;
@@ -1019,6 +1106,7 @@ void Importer::run()
         juce::MessageManager::callAsync ([this, flag, shared] { if (*flag) { shared->second = bank.newVideoId(); shared->first.signal(); } });
         while (! shared->first.wait (200)) if (threadShouldExit()) return;
         id = shared->second;
+        { const juce::ScopedLock sl (lock); doingId = id; note(); }
         const juce::File file (path);
         auto result = std::make_shared<ImportResult>();
         if (isPhoto (file)) *result = readStill (file, id, bank.folder(), bank.ai);
@@ -1037,6 +1125,7 @@ void Importer::run()
             if (! ok && ! abandon) { ++now.failed; now.lastError = juce::File (path).getFileName() + " : " + result->error; }
         }
         if (ok) waiting->push_back (std::move (*result));
+        if (! threadShouldExit() && *alive) { const juce::ScopedLock sl (lock); tries.erase (path); if (ok) unsent.add (path); doing.clear(); }       // programme ferme en plein import : le carnet reste
         // les photos arrivent vite : on les range par paquets pour que l'ecran reste fluide
         bool last;
         { const juce::ScopedLock sl (lock); last = queue.isEmpty(); }

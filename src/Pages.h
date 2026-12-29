@@ -17,6 +17,7 @@ std::unique_ptr<Page> makeSongPage (App&);
 std::unique_ptr<Page> makeMontagePage (App&);
 std::unique_ptr<Page> makeStylePage (App&);
 std::unique_ptr<Page> makeRenderPage (App&);
+std::unique_ptr<Page> makeCardPage (App&);
 void chooseMusic (Page&);
 
 class MainView : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropContainer, private juce::ChangeListener, private juce::Timer
@@ -41,8 +42,10 @@ private:
     App& app;
     std::vector<std::unique_ptr<Page>> pages;
     juce::OwnedArray<Btn> tabs;
-    Btn projectButton { "Projet", tr ("Nouveau, ouvrir, enregistrer") }, undoButton { "Annuler", "Ctrl + Z" }, redoButton { tr ("Rétablir"), "Ctrl + Y" };
-    int current = 0;
+    Btn cardButton { "Carte", tr ("La carte graphique : la tester, choisir ce qu'elle fait") };
+    Btn projectButton { "Projet", tr ("Nouveau, ouvrir, enregistrer, emporter") }, undoButton { "Annuler", "Ctrl + Z" }, redoButton { tr ("Rétablir"), "Ctrl + Y" };
+    int current = 0, back = 0;
+    void carry();
     juce::TooltipWindow tips { this, 600 };
     std::unique_ptr<juce::FileChooser> chooser;
 };

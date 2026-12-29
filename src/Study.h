@@ -33,15 +33,26 @@ class Cutter
 public:
     explicit Cutter (const Bank& b) : bank (b) {}
     ~Cutter();
-    std::shared_ptr<const Frame> mask (const Shot&, int index, bool wholePhoto);     // index : image comptee depuis le debut de la video ; nullptr tant qu'il n'est pas pret
+    // index : image comptee depuis le debut de la video ; nullptr tant que le masque n'est pas pret.
+    // full : au rendu, l'image d'origine en pleine taille, pour un contour plus fin
+    std::shared_ptr<const Frame> mask (const Shot&, double index, bool wholePhoto, const Frame* full = nullptr);
     std::atomic<bool> wait { false };
     std::atomic<int> arrivals { 0 };           // augmente quand un nouveau masque est pret
 private:
     using Key = std::pair<int, int>;
-    std::shared_ptr<Frame> get (const Shot&, int key, bool whole);
+    enum Kind { light, people, fine };
+    Kind kindOf (const Shot&) const;
+    std::shared_ptr<Frame> get (const Shot&, int key, bool whole, const Frame* full = nullptr);
+    std::shared_ptr<Frame> work (Kind, int video, int shot, double index, const Frame&, bool big);
+    struct Trail { int video = -1; double index = 0; int used = 0; Ai::Memory memory; };      // la suite d'images d'une personne detouree
+    std::vector<Trail> trails;
+    std::set<int> nobody;                      // plans ou la recherche d'une personne n'a rien donne
+    std::mutex working;
+    int turn = 0;
     const Bank& bank;
     std::map<Key, std::shared_ptr<Frame>> ready;
-    std::vector<std::pair<Key, std::shared_ptr<Frame>>> queue;
+    struct Job { Key key; std::shared_ptr<Frame> image; Kind kind; int shot; };
+    std::vector<Job> queue;
     std::vector<Key> order;
     std::mutex m;
     std::condition_variable go;

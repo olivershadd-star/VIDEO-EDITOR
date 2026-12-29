@@ -8,6 +8,9 @@ Rien d'autre a installer. Pas de compte, pas d'internet.
 Garde le dossier entier : le programme a besoin de ce qu'il y a a cote
 (IA = ce qui reconnait les images, Outils = ce qui lit et ecrit les videos).
 
+AVEC UNE CARTE GRAPHIQUE (OU UN PC LOUE)
+Bouton "Carte" en haut a droite, puis "Tester la carte". A faire une fois par machine.
+
 SI WINDOWS AFFICHE "Windows a protege votre ordinateur"
 C'est normal pour un programme gratuit qui n'a pas de signature payante.
 Clique sur "Informations complementaires", puis "Executer quand meme".
