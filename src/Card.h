@@ -16,7 +16,7 @@ public:
     {
         int where = cpu;
         double cpuMs = -1, cardMs = -1;            // -1 : pas mesure
-        juce::String method, note;                 // methode : le nom que FFmpeg donne a ce que sait faire la carte
+        juce::String method, note = {};                 // methode : le nom que FFmpeg donne a ce que sait faire la carte
     };
     static Card& get();
     static juce::String taskName (int);
@@ -40,6 +40,7 @@ public:
     // Le test complet. A lancer hors du fil principal. say : ce qui se passe, de 0 a 1 ; rend false pour arreter
     bool test (Ai&, const std::function<bool (const juce::String&, float)>& say);
     juce::String summary() const;
+    std::map<int, double> gaps;                     // dernier test : ecart entre le resultat de la carte et celui du processeur
 
     void rehearse (bool);                           // essais automatiques : le processeur joue le role de la carte
     bool rehearsing() const { return fake; }

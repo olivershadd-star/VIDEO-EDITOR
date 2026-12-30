@@ -37,7 +37,7 @@ public:
     bool cutsIn (std::vector<float>& pictures, std::vector<float>& colours, std::vector<float>& out);
 
     void arrange();                                             // remet chaque modele la ou "Tester la carte" l'a place
-    struct Bench { double cpuMs = -1, cardMs = -1; bool cardOk = false, missing = false; juce::String why; };
+    struct Bench { double cpuMs = -1, cardMs = -1; bool cardOk = false, missing = false; double gap = -1; juce::String why; };      // gap : ecart entre les deux resultats, en part du total
     Bench bench (int cardTask, bool withCard);
 
 private:

@@ -924,8 +924,8 @@ static void testCard (App& app, const juce::File& out, bool real)
         const auto t = wall();
         CHECK (card.test (app.ai, [] (const juce::String&, float) { return true; }), "");
         log ("  test complet en " + juce::String ((wall() - t) / 1000, 0) + " s. " + card.summary());
-        for (int i = 0; i < Card::numTasks; ++i) { const auto r = card.row (i); log ("  " + Card::taskName (i).paddedRight (' ', 30) + juce::String (r.cpuMs, 1).paddedLeft (' ', 9) + juce::String (r.cardMs, 1).paddedLeft (' ', 9) + "  " + (r.where == Card::card ? "carte " : (r.where == Card::cpu ? "proc. " : "eteint")) + "  " + r.method + " " + r.note); }
-        for (int i : { (int) Card::tFaces, (int) Card::tPeople, (int) Card::tFine, (int) Card::tCuts }) CHECK (card.row (i).cardMs > 0 && ! card.row (i).note.contains ("pas le"), Card::taskName (i) << " : " << card.row (i).note);
+        for (int i = 0; i < Card::numTasks; ++i) { const auto r = card.row (i); log ("  " + Card::taskName (i).paddedRight (' ', 30) + juce::String (r.cpuMs, 1).paddedLeft (' ', 9) + juce::String (r.cardMs, 1).paddedLeft (' ', 9) + "  " + (r.where == Card::card ? "carte " : (r.where == Card::cpu ? "proc. " : "eteint")) + "  " + r.method + " " + r.note + (card.gaps.count (i) ? "   ecart " + juce::String (card.gaps[i] * 100, 3) + " %" : juce::String())); }
+        for (int i : { (int) Card::tFaces, (int) Card::tPeople, (int) Card::tFine, (int) Card::tCuts }) CHECK (card.row (i).cardMs > 0 && card.gaps[i] >= 0 && card.gaps[i] < .04, Card::taskName (i) << " : " << card.row (i).note);
         return;
     }
     log ("- la carte (repetition : le processeur joue son role)");
@@ -1539,13 +1539,13 @@ int main (int argc, char** argv)
         testEngine (kit, app.bank, app.project);
         if (args.containsOption ("--avis2")) { testScenes (app.ai, out); testSecond (app.ai, out); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
         if (args.containsOption ("--detoure")) { const juce::File d (args.getValueForOption ("--photos")); testCutRender (app, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
+        if (args.containsOption ("--carte")) { testCard (app, out, true); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
         if (args.containsOption ("--trois")) { testCard (app, out, false); testTravel (app, out); testResume (kit, home); app.dirty = false; juce::LookAndFeel::setDefaultLookAndFeel (nullptr); log (juce::String (failures) + " ECHEC(S)"); return failures; }
         app.player.setAudio ([&] { juce::AudioBuffer<float> b; juce::String e; readAudio (kit.music, b, e); return b; }());
         testRender (app, out);
         if (args.containsOption ("--photos")) { const juce::File d (args.getValueForOption ("--photos")); testFine (app.ai, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); testCutRender (app, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); }
         else if (args.containsOption ("--ia")) { const auto d = modelFolder().getSiblingFile ("verification"); testCutRender (app, d.getChildFile ("astronaute.png"), d.getChildFile ("chat.png"), out); }
         testCard (app, out, false);
-        if (args.containsOption ("--carte")) testCard (app, out, true);
         testTravel (app, out);
         snapshots (app, out);
         testTools (app, out);

@@ -558,6 +558,7 @@ Ai::Bench Ai::bench (int task, bool withCard)
             double gap = 0, size = 0;
             const bool same = want.size() == got.size();
             for (size_t i = 0; same && i < want.size(); ++i) { if (! std::isfinite (got[i])) gap += 1e9; gap += std::abs (want[i] - got[i]); size += std::abs (want[i]); }
+            b.gap = same ? gap / juce::jmax (1e-9, size) : 1;
             b.cardOk = same && gap <= size * (net == nVision ? .1 : .04) + 1e-6;
             if (! b.cardOk) b.why = tr ("la carte ne donne pas le même résultat");
         }

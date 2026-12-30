@@ -268,11 +268,12 @@ bool Card::test (Ai& ai, const std::function<bool (const juce::String&, float)>&
         if (! say (taskName (t), .36f + .1f * (float) (t - tSort))) return false;
         const auto b = ai.bench (t, here);
         r[t].cpuMs = b.cpuMs; r[t].cardMs = b.cardMs;
+        gaps[t] = b.gap;
         if (b.missing) { r[t].where = off; r[t].note = tr ("modèle absent du dossier IA"); if (! allows (t, off)) r[t].where = cpu; continue; }
         pick (t, b.cardOk, .9);
         if (here && ! b.cardOk) r[t].note = b.why.isNotEmpty() ? b.why.substring (0, 110) : tr ("la carte ne donne pas le même résultat");
         // trop lent sur le processeur : on s'en passe
-        if (r[t].where == cpu && ((t == tFine && b.cpuMs > 700) || (t == tCuts && b.cpuMs > 250))) { r[t].where = off; r[t].note = tr ("trop lent sur le processeur"); }
+        if (r[t].where == cpu && ((t == tFine && b.cpuMs > 700) || (t == tCuts && b.cpuMs > 250))) { r[t].where = off; r[t].note = (here && ! b.cardOk ? r[t].note + ", et " : juce::String()) + (b.cardOk ? tr ("trop lent ici, même sur la carte") : tr ("trop lent sur le processeur")); }
         if (t == tCuts) for (auto* v : { &r[t].cpuMs, &r[t].cardMs }) if (*v > 0) *v /= Ai::cutWindow / 2;      // il regarde les images par paquets
     }
 
