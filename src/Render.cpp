@@ -48,7 +48,7 @@ void RenderJob::run()
     now.running = false;
     now.ok = ok;
     now.secondsLeft = -1;
-    if (ok) { now.progress = 1; now.message = tr ("Clip terminé"); }
+    if (ok) { now.progress = 1; now.message = rough ? tr ("Clip terminé, mais avec des ralentis ordinaires : les fluides ne marchent pas ici") : tr ("Clip terminé"); }
     else if (threadShouldExit()) now.message = tr ("Rendu arrêté : il reprendra au dernier bloc fini");
 }
 
@@ -57,7 +57,7 @@ bool RenderJob::work()
     const auto& bank = source->bank;
     const auto ff = ffmpegFile();
     auto& card = Card::get();
-    again = false;
+    again = rough = false;
     if (! ff.existsAsFile()) { say (tr ("FFmpeg est introuvable (dossier Outils)")); return false; }
     const int total = project.totalFrames(), W = options.w, H = options.h;
     const int first = juce::jlimit (0, total, options.f0), last = options.f1 < 0 ? total : juce::jlimit (first, total, options.f1);
@@ -175,6 +175,7 @@ bool RenderJob::work()
                     z.addArray (raw);
                     if (s->proc.start (z, Proc::read)) { s->given = want; s->source = have; return s.get(); }
                 }
+                rough = rough || (have > 1 && ! threadShouldExit());
                 dir.deleteRecursively();
                 s->folder = juce::File();                         // tant pis : ralenti ordinaire
             }

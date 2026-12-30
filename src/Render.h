@@ -28,6 +28,6 @@ private:
     Options options;
     mutable juce::CriticalSection lock;
     State now;
-    bool again = false;
+    bool again = false, rough = false;          // rough : ralentis fluides demandes, mais impossibles ici
 };
 }

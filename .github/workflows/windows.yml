@@ -164,6 +164,11 @@ jobs:
           Copy-Item $d $t -Recurse
           Copy-Item build/pf_tests_artefacts/Release/pf_tests.exe $t
           Copy-Item modele/verification $t -Recurse
+          # Vulkan arrive avec le pilote de la carte graphique ; cette machine n'en a pas, on le prete a l'essai (il n'est pas livre)
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip" -OutFile .deps/vulkan.zip
+          Expand-Archive .deps/vulkan.zip .deps/vulkan -Force
+          $v = Get-ChildItem .deps/vulkan -Recurse -Filter vulkan-1.dll | Where-Object FullName -match 'x64' | Select-Object -First 1
+          Copy-Item $v.FullName "$t/Outils/rife"
           Set-Location $t
           & ./pf_tests.exe essais --ia
           if ($LASTEXITCODE -ne 0) { throw "Essais en echec ($LASTEXITCODE)" }
